@@ -26,3 +26,24 @@ Perda do conector, suspensão, prazo vencido ou app fechado sem evento explícit
 3. Termine um turno mantendo a IDE aberta: uma conclusão visual e recolhimento, se for a última rodada ativa. Inicie novo turno na mesma sessão: o mascote volta a sair. Encerrar a sessão sem trabalho não gera outra comemoração.
 4. Com duas sessões do mesmo provedor, terminar uma mantém um único mascote fora enquanto a outra trabalha; com dois provedores ativos, terminar um não recolhe o outro. Evento atrasado não traz mascote de volta.
 5. Queda da fonte, interrupção ou falha não geram conclusão. Testar com fixtures e executar `npm test` localmente; validar as transições no modo demonstração e nas superfícies Windows reais, registrando o que não foi possível observar. Não usar GitHub Actions.
+
+## Estado da implementação (código local, aguardando revisão do dono)
+
+Implementado em `src/habitat/provider-aggregator.js`, `habitat-runtime.js`, `habitat-adapters.js` e `scene-machine.js`, sem arte nova, sem mexer em posições, foco ou canais de notificação, e sem mudar o contrato de `/lumen/v1/estado`. Testes em `test/habitat-eventos-cabana.test.js` (dados fictícios, `npm test` local).
+
+- **Rodadas por sessão:** cada sessão guarda `round` e `roundStatus` (`none`, `open`, `closed`). Só um sinal de início (`UserPromptSubmit`, `PreInvocation`, `task_started`, `user_message`) abre uma nova rodada depois do fim da anterior. Sinais de trabalho (`PreToolUse`, `PostToolUse`, `SubagentStart`/`SubagentStop`, saída de comando) que chegam com a rodada fechada são atrasados e ignorados. `turnId` opcional também identifica a rodada.
+- **Fim de turno:** `Stop`/`task_complete` conclui uma vez; repetido ou atrasado não comemora de novo. Falha do turno (`StopFailure`) e interrupção (`TurnAborted`, `Interrupt`) fecham a rodada **sem** comemorar; o interrompido também cancela o pedido pendente.
+- **Antigravity `PostInvocation`:** não muda o estado da sessão (nem conclui, nem recolhe). Só `Stop` conclui. Risco: em versões que não enviem `Stop`, a sessão só sai de `busy` pelo prazo (`staleActiveMs`) ou pelo fim do processo.
+- **Fim de sessão:** `SessionEnd` remove a sessão e guarda a lembrança por 10 min. Evento atrasado dela não a recria; só um novo início explícito, mais novo que o fim, a traz de volta.
+- **Pedidos:** `requestId` explícito (ou `id`/`toolUseId` em `PermissionRequest`/`Elicitation`) gera um destaque; repetido, ou já resolvido, não gera outro. O fluxo de permissão com o mesmo `id` em andamento divide o mesmo aviso e a mesma decisão. Responder (`allow`/`deny`), interrupção, `Stop` ou prazo (`pendingTtlMs`, 5 min) limpam o destaque. Nada é aprovado automaticamente: sem resposta, a decisão continua `ask`.
+- **Cena:** uma conclusão repetida não rearma o relógio da comemoração. Continua um único morador por provedor.
+
+Mapa de eventos usado hoje (por conector; versões reais não verificadas):
+
+| Provedor | Início | Pede você | Fim do turno | Interrupção/falha | Fim da sessão |
+| --- | --- | --- | --- | --- | --- |
+| Claude (CLI e Desktop) | `UserPromptSubmit` | `PermissionRequest`, `Elicitation` | `Stop` | `StopFailure`, `PostToolUseFailure` (só ferramenta) | `SessionEnd` |
+| Codex (CLI e Desktop) | `task_started`, `user_message` | `PermissionRequest` | `task_complete` (`Stop`) | `turn_aborted` | `SessionEnd` |
+| Antigravity (IDE e `agy`) | `PreInvocation` | sem sinal confiável (o menu é do próprio `agy`) | `Stop` | sem sinal confiável | `SessionEnd` |
+
+Itens **NOT_RUN / PENDING_HUMAN:** modo demonstração real, superfícies reais do Windows e dos três agentes, confirmação de quais versões enviam `Stop`/`turnId`, e o cartão local de pergunta que hoje também aparece junto do cartão de permissão (existente, não alterado).

@@ -172,8 +172,12 @@ function createHabitatSceneMachine({ manifest, mode = "observed", reducedMotion 
       if (res.presence === "inside") {
         res.visualClip = null;
       } else if (res.presence === "outside") {
-        res.anim.terminalTimer = nowMs;
-        res.anim.type = lState === "done" ? "terminal_done" : "terminal_error";
+        // A mesma conclusão repetida não rearma o relógio: uma comemoração só.
+        const terminalType = lState === "done" ? "terminal_done" : "terminal_error";
+        if (res.anim.type !== terminalType) {
+          res.anim.terminalTimer = nowMs;
+          res.anim.type = terminalType;
+        }
       } else if (res.presence === "exiting") {
         // will trigger terminal timer upon reaching outside in tick
       }

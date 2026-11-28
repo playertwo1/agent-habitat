@@ -22,6 +22,8 @@ function createHabitatRuntime(options = {}) {
   const onAcceptedEvent = typeof options.onAcceptedEvent === "function" ? options.onAcceptedEvent : null;
 
   let lastStatesMap = new Map();
+  const inflightPermissions = new Map();
+  const answeredPermissions = new Set();
 
   let manifest = {
     doorAnchor: { x: 160, y: 120 },
@@ -81,8 +83,9 @@ function createHabitatRuntime(options = {}) {
         onActivity({ provider, source: "event" });
       } catch {}
     }
-      if (typeof aggregator.setPendingPermission === "function") {
-        aggregator.setPendingPermission({ provider, sessionId: normalized.sessionId, pending: true }, nowMs);
+      // Só um pedido novo e aceito levanta o destaque: repetido, resolvido ou atrasado não levanta outro.
+      if (accepted && typeof aggregator.setPendingPermission === "function") {
+        aggregator.setPendingPermission({ provider, sessionId: normalized.sessionId, pending: true, requestId: normalized.requestId }, nowMs);
       }
       sceneMachine.setAllProviders(aggregator.toSceneProviderStates(nowMs), nowMs);
       sceneMachine.tick(nowMs);
@@ -225,6 +228,22 @@ function createHabitatRuntime(options = {}) {
       payload.toolName = payload.action || payload.tool || "permission";
     }
 
+    // O mesmo pedido (id explícito) em andamento ou já respondido não abre outro aviso nem outro destaque.
+    const requestKey = permissionRequestKey(provider, payload);
+    if (requestKey) {
+      if (answeredPermissions.has(requestKey)) return { decision: "ask" };
+      if (inflightPermissions.has(requestKey)) return inflightPermissions.get(requestKey);
+    }
+
+    const flow = runPermissionFlow(provider, payload, requestKey);
+    if (requestKey) {
+      inflightPermissions.set(requestKey, flow);
+      flow.then(() => inflightPermissions.delete(requestKey), () => inflightPermissions.delete(requestKey));
+    }
+    return flow;
+  }
+
+  async function runPermissionFlow(provider, payload, requestKey) {
     handleHttpEvent(payload);
 
     if (!onPermissionRequest) {
@@ -238,11 +257,9 @@ function createHabitatRuntime(options = {}) {
     try {
       const res = await onPermissionRequest(payload);
       if (res === "allow" || res === "deny") {
-        function dispose() {
-    // Idempotent teardown
-  }
-
-  return { decision: res };
+        // Respondido no fluxo existente: o destaque sai. A decisão é só a do usuário, nada é automático.
+        resolvePendingPermission(provider, payload, requestKey);
+        return { decision: res };
       }
       function dispose() {
     // Idempotent teardown
@@ -256,6 +273,31 @@ function createHabitatRuntime(options = {}) {
 
   return { decision: "ask" };
     }
+  }
+
+  function permissionRequestKey(provider, payload) {
+    const id = payload.requestId || payload.request_id || payload.permissionId || payload.id;
+    if (typeof id !== "string" && typeof id !== "number") return null;
+    const text = String(id).trim();
+    if (!text) return null;
+    return `${provider}|${String(payload.sessionId || payload.session_id || "")}|${text}`;
+  }
+
+  function resolvePendingPermission(provider, payload, requestKey, nowMs = Date.now()) {
+    if (requestKey) {
+      answeredPermissions.add(requestKey);
+      if (answeredPermissions.size > 128) {
+        answeredPermissions.delete(answeredPermissions.values().next().value);
+      }
+    }
+    if (typeof aggregator.setPendingPermission === "function") {
+      const sessionId = payload.sessionId || payload.session_id || `${provider}:default`;
+      const requestId = payload.requestId || payload.request_id || payload.permissionId || payload.id;
+      aggregator.setPendingPermission({ provider, sessionId, pending: false, requestId: requestId ? String(requestId) : undefined }, nowMs);
+    }
+    sceneMachine.setAllProviders(aggregator.toSceneProviderStates(nowMs), nowMs);
+    sceneMachine.tick(nowMs);
+    notifyStateTransitions(nowMs);
   }
 
   function notifyStateTransitions(nowMs) {
