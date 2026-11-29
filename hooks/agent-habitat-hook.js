@@ -198,7 +198,9 @@ async function main() {
 
   let cwdName = "";
   if (stdinData.cwd && typeof stdinData.cwd === "string") {
-    cwdName = path.basename(stdinData.cwd);
+    const cwd = stdinData.cwd;
+    const pathFormat = /^(?:[a-z]:|\/\/)|\\/i.test(cwd) ? path.win32 : path.posix;
+    cwdName = pathFormat.parse(cwd).base;
   }
 
   const ppid = Number.isInteger(process.ppid) && process.ppid > 0 ? process.ppid : null;
