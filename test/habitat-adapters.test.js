@@ -209,33 +209,51 @@ test("hooks/agent-habitat-hook.js CLI execution against ephemeral server", async
   const port = server.address().port;
 
   try {
-    const inputPayload = JSON.stringify({
-      session_id: "test_session_123",
-      cwd: "C:\\Users\\demo\\projects\\agent-habitat",
-      prompt: "SECRET PROMPT SHOULD BE STRIPPED",
-      tool_input: "SECRET TOOL INPUT",
-    });
+    const caminhos = [
+      ["C:\\Users\\demo\\projects\\agent-habitat", "agent-habitat"],
+      ["/home/demo/projects/agent-habitat/", "agent-habitat"],
+      ["C:/projects/agent-habitat/", "agent-habitat"],
+      ["C:agent-habitat", "agent-habitat"],
+      ["\\\\server\\share\\agent-habitat\\", "agent-habitat"],
+      ["//server/share/agent-habitat/", "agent-habitat"],
+      ["\\\\server\\share", ""],
+      ["//server/share/", ""],
+      ["C:\\", ""],
+      ["/", ""],
+      ["", ""],
+      [undefined, ""],
+    ];
+    for (const [cwd, nomeEsperado] of caminhos) {
+      receivedBody = null;
+      const inputPayload = JSON.stringify({
+        session_id: "test_session_123",
+        cwd,
+        prompt: "SECRET PROMPT SHOULD BE STRIPPED",
+        tool_input: "SECRET TOOL INPUT",
+      });
 
-    const stdoutOut = execFileSync(process.execPath, [hookScriptPath, "antigravity", "Stop"], {
-      input: inputPayload,
-      env: {
-        ...process.env,
-        AGENT_HABITAT_PORT: String(port),
-      },
-      encoding: "utf-8",
-      timeout: 5000,
-    });
+      const stdoutOut = execFileSync(process.execPath, [hookScriptPath, "antigravity", "Stop"], {
+        input: inputPayload,
+        env: {
+          ...process.env,
+          AGENT_HABITAT_PORT: String(port),
+        },
+        encoding: "utf-8",
+        timeout: 5000,
+      });
 
-    for (let i = 0; i < 20 && !receivedBody; i++) {
-      await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 20 && !receivedBody; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+
+      assert.ok(stdoutOut.includes("allow") || stdoutOut.includes("{}"));
+      assert.ok(receivedBody, "receivedBody should not be null");
+      assert.equal(receivedBody.sessionId, "test_session_123");
+      assert.equal(receivedBody.cwdName, nomeEsperado, JSON.stringify(cwd));
+      assert.equal(receivedBody.cwd, cwd);
+      assert.equal(receivedBody.prompt, undefined);
+      assert.equal(receivedBody.tool_input, undefined);
     }
-
-    assert.ok(stdoutOut.includes("allow") || stdoutOut.includes("{}"));
-    assert.ok(receivedBody, "receivedBody should not be null");
-    assert.equal(receivedBody.sessionId, "test_session_123");
-    assert.equal(receivedBody.cwdName, "agent-habitat");
-    assert.equal(receivedBody.prompt, undefined);
-    assert.equal(receivedBody.tool_input, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
