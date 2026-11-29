@@ -4,6 +4,11 @@ Todas as mudanças relevantes do **Agent Habitat** são documentadas neste arqui
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-29
+
+### Corrigido
+- O hook do Habitat extrai o nome do projeto de caminhos Windows, POSIX e UNC. Raízes e caminhos ausentes produzem um rótulo vazio.
+
 ## [0.3.1] - 2026-11-26
 
 ### Corrigido
