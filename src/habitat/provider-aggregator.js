@@ -1,5 +1,6 @@
 "use strict";
 
+const path = require("path");
 const { mapAgentIdToProvider, HABITAT_MVP_PROVIDERS } = require("./mvp-scope");
 
 const PROVIDER_CHARACTERS = Object.freeze({
@@ -19,10 +20,21 @@ const STATE_PRECEDENCE = Object.freeze({
   offline: -1
 });
 
+// Eventos que abrem uma rodada (turno) de trabalho. Os demais sinais de trabalho (ferramenta, subagente,
+// saída de comando) só prolongam uma rodada já aberta: chegando depois do fim dela, são atrasados.
+const ROUND_START_EVENTS = new Set(["userpromptsubmit", "preinvocation", "task_started", "user_message"]);
+const INTERRUPT_PATTERN = /(interrupt|abort|cancel)/;
+const BUSY_STATES = new Set(["busy", "thinking", "working", "executing", "juggling", "sweeping", "carrying"]);
+const REQUEST_MEMORY = 64;
+const ENDED_SESSION_MEMORY = 64;
+const CLOSED_TURN_MEMORY = 32;
+
 function createHabitatProviderAggregator({
   isPidAlive,
   staleActiveMs = 20 * 60 * 1000,
-  doneHoldMs = 1500
+  doneHoldMs = 1500,
+  pendingTtlMs = 5 * 60 * 1000,
+  endedSessionTtlMs = 10 * 60 * 1000
 } = {}) {
   const sessionsByProvider = new Map();
   for (const p of HABITAT_MVP_PROVIDERS) {
@@ -32,6 +44,12 @@ function createHabitatProviderAggregator({
   const healthByProvider = new Map();
   for (const p of HABITAT_MVP_PROVIDERS) {
     healthByProvider.set(p, "healthy");
+  }
+
+  // Sessões encerradas por evento explícito: um evento atrasado delas não pode recriar a sessão.
+  const endedSessionsByProvider = new Map();
+  for (const p of HABITAT_MVP_PROVIDERS) {
+    endedSessionsByProvider.set(p, new Map());
   }
 
   const eventIdCacheByProvider = new Map();
@@ -101,7 +119,58 @@ function createHabitatProviderAggregator({
 
     if (isSessionEnd) {
       providerSessions.delete(sessionId);
+      rememberEndedSession(provider, sessionId, timestampMs !== null ? timestampMs : nowMs, nowMs);
       return true;
+    }
+
+    const isPostInvocation = typeLower.includes("postinvocation");
+    const isInterrupt = !isPostInvocation && INTERRUPT_PATTERN.test(typeLower);
+    const isRoundStart = ROUND_START_EVENTS.has(typeLower);
+    const isSessionStart = typeLower.includes("sessionstart");
+    const isFailureOfTurn = typeLower.includes("stopfailure");
+    const isFailure = isFailureOfTurn || typeLower.includes("posttoolusefailure");
+    const isPermission = typeLower.includes("permissionrequest") || stateLower === "needs_approval" || rawEvent.pendingPermission === true;
+    const isAsk = (typeLower.includes("elicitation") && !typeLower.includes("result")) || stateLower === "waiting_input" || rawEvent.turnAskPending === true;
+    const isAttention = isPermission || isAsk;
+    const isElicitationResult = typeLower.includes("elicitationresult");
+    const hasBusyState = BUSY_STATES.has(stateLower);
+    const isTurnEnd = !isFailure && !isInterrupt && !isPostInvocation && !isAttention && !isElicitationResult &&
+      !hasBusyState && !typeLower.startsWith("subagent") && (
+      typeLower.includes("stop") ||
+      typeLower.includes("attention") ||
+      typeLower.includes("done") ||
+      typeLower.includes("codex-turn-end")
+    );
+    const isBusySignal = !isAttention && !isFailure && !isInterrupt && !isTurnEnd && !isPostInvocation && (
+      hasBusyState || isElicitationResult ||
+      isRoundStart || typeLower === "pretooluse" || typeLower === "posttooluse" ||
+      typeLower === "subagentstart" || typeLower === "subagentstop"
+    );
+    // Evento sem nome (fontes só de estado) mantém o comportamento antigo: conta como início de trabalho.
+    const startsRound = isRoundStart || (isBusySignal && eventName === "");
+    const turnId = typeof rawEvent.turnId === "string" && rawEvent.turnId.trim() ? rawEvent.turnId.trim() : null;
+    const requestId = typeof rawEvent.requestId === "string" && rawEvent.requestId.trim() ? rawEvent.requestId.trim() : null;
+
+    // Sessão encerrada: só um novo início explícito, mais novo que o fim, a traz de volta.
+    if (!existingSession) {
+      const ended = endedSessionsByProvider.get(provider).get(sessionId);
+      if (ended && nowMs - ended.atMs <= endedSessionTtlMs) {
+        const reopens = (startsRound || isSessionStart) && (timestampMs === null || timestampMs > ended.timestampMs);
+        if (!reopens) return false;
+      }
+      endedSessionsByProvider.get(provider).delete(sessionId);
+    }
+
+    // Rodada já terminada: duplicata ou atraso não a reabre nem comemora de novo.
+    if (existingSession && existingSession.roundStatus === "closed") {
+      if (turnId && existingSession.closedTurnIds.includes(turnId)) return false;
+      if (isBusySignal && !startsRound) return false;
+      if (isTurnEnd || isFailure || isInterrupt) return false;
+    }
+
+    // O mesmo pedido (id explícito) recebido de novo não gera outro destaque, nem depois de resolvido.
+    if (existingSession && isAttention && requestId && existingSession.requests[requestId]) {
+      return false;
     }
 
     let session = existingSession;
@@ -119,6 +188,12 @@ function createHabitatProviderAggregator({
         lastTimestampMs: timestampMs,
         lastEventName: eventName,
         lastRawState: rawState,
+        round: 0,
+        roundStatus: "none",
+        currentTurnId: null,
+        closedTurnIds: [],
+        requests: {},
+        pendingSince: 0,
         pid: Number.isFinite(rawEvent.pid) ? rawEvent.pid : null,
         ppid: ppidVal,
         cwdName: cwdInput,
@@ -145,26 +220,26 @@ function createHabitatProviderAggregator({
     let nextTerminalUntil = session.terminalUntil;
     let nextPendingPermission = session.pendingPermission;
 
-    if (typeLower === "teammateidle") {
+    if (isPostInvocation) {
+      // Ocorre a cada chamada do modelo (Antigravity): não conclui nada e não muda o estado da sessão.
+      nextState = session.state;
+    } else if (isInterrupt) {
+      // Interrupção encerra a rodada sem comemorar e cancela o pedido pendente.
+      nextState = "idle";
+      nextErrorNeedsAction = false;
+      nextTerminalUntil = 0;
+      nextPendingPermission = false;
+    } else if (typeLower === "teammateidle") {
       if (!isActiveState(session.state)) {
         nextState = "idle";
       }
-    } else if (
-      (typeLower.includes("elicitation") && !typeLower.includes("result")) ||
-      stateLower === "waiting_input" ||
-      rawEvent.turnAskPending === true
-    ) {
+    } else if (isAsk) {
       nextState = "waiting_input";
     } else if (typeLower.includes("elicitationresult")) {
       if (session.state === "waiting_input" || session.state === "idle" || session.state === "done") {
         nextState = "busy";
       }
-    } else if (
-      typeLower.includes("permissionrequest") ||
-      stateLower === "needs_approval" ||
-      rawEvent.pendingPermission === true ||
-      session.pendingPermission
-    ) {
+    } else if (isPermission || session.pendingPermission) {
       if (!session.pendingPermission) {
         session.stateBeforePermission = isActiveState(session.state) ? session.state : "busy";
       }
@@ -188,8 +263,7 @@ function createHabitatProviderAggregator({
       nextState = "busy";
     } else if (
       stateLower === "error" ||
-      typeLower.includes("posttoolusefailure") ||
-      typeLower.includes("stopfailure") ||
+      isFailure ||
       typeLower.includes("error")
     ) {
       nextState = "error";
@@ -200,13 +274,7 @@ function createHabitatProviderAggregator({
         nextErrorNeedsAction = false;
         nextTerminalUntil = nowMs + doneHoldMs;
       }
-    } else if (
-      typeLower.includes("stop") ||
-      typeLower.includes("attention") ||
-      typeLower.includes("done") ||
-      typeLower.includes("codex-turn-end") ||
-      (typeLower.includes("postinvocation") && stateLower !== "idle" && stateLower !== "busy")
-    ) {
+    } else if (isTurnEnd) {
       if (isActiveState(session.state) || session.state === "error") {
         nextState = "done";
         nextTerminalUntil = nowMs + doneHoldMs;
@@ -214,8 +282,6 @@ function createHabitatProviderAggregator({
       } else {
         nextState = "idle";
       }
-    } else if (typeLower.includes("postinvocation") && stateLower === "idle") {
-      nextState = "idle";
     } else if (typeLower.includes("sessionstart") || stateLower === "idle") {
       nextState = "idle";
     } else if (rawEvent.state) {
@@ -227,6 +293,23 @@ function createHabitatProviderAggregator({
         }
       }
     }
+
+    // Rodadas: só abre quando o sinal é de trabalho ou de pedido; fim, falha do turno e interrupção fecham.
+    const activeAfter = isActiveState(nextState) || (nextState === "error" && nextErrorNeedsAction);
+    if (isTurnEnd || isInterrupt || isFailureOfTurn) {
+      closeRound(session, turnId);
+    } else if (!isPostInvocation && activeAfter && (isBusySignal || isAttention || isFailure)) {
+      openRound(session, turnId, startsRound);
+    }
+    if (isAttention && requestId) {
+      session.requests[requestId] = "pending";
+      trimRequests(session);
+    }
+    if (isInterrupt || isTurnEnd || isElicitationResult) {
+      resolveRequests(session);
+    }
+    if (nextPendingPermission && !session.pendingPermission) session.pendingSince = nowMs;
+    if (!nextPendingPermission) session.pendingSince = 0;
 
     session.state = nextState;
     session.errorNeedsAction = nextErrorNeedsAction;
@@ -244,11 +327,53 @@ function createHabitatProviderAggregator({
     return true;
   }
 
+  function openRound(session, turnId, startsRound) {
+    const isNewTurn = turnId !== null && turnId !== session.currentTurnId;
+    if (session.roundStatus !== "open" || (startsRound && isNewTurn)) {
+      session.round += 1;
+    }
+    session.roundStatus = "open";
+    if (turnId !== null) session.currentTurnId = turnId;
+  }
+
+  function closeRound(session, turnId) {
+    const closing = turnId !== null ? turnId : session.currentTurnId;
+    if (closing !== null && !session.closedTurnIds.includes(closing)) {
+      session.closedTurnIds.push(closing);
+      if (session.closedTurnIds.length > CLOSED_TURN_MEMORY) session.closedTurnIds.shift();
+    }
+    session.roundStatus = "closed";
+    session.currentTurnId = null;
+  }
+
+  function trimRequests(session) {
+    const ids = Object.keys(session.requests);
+    for (let i = 0; i < ids.length - REQUEST_MEMORY; i++) delete session.requests[ids[i]];
+  }
+
+  function resolveRequests(session, requestId) {
+    for (const id of Object.keys(session.requests)) {
+      if (requestId && id !== requestId) continue;
+      session.requests[id] = "resolved";
+    }
+  }
+
+  function rememberEndedSession(provider, sessionId, timestampMs, nowMs) {
+    const ended = endedSessionsByProvider.get(provider);
+    ended.delete(sessionId);
+    ended.set(sessionId, { timestampMs, atMs: nowMs });
+    for (const [sid, info] of ended) {
+      if (ended.size <= ENDED_SESSION_MEMORY && nowMs - info.atMs <= endedSessionTtlMs) break;
+      ended.delete(sid);
+    }
+  }
+
   function isActiveState(st) {
     return ["busy", "waiting_input", "needs_approval"].includes(st);
   }
 
-  function setPendingPermission({ agentId, provider: provParam, sessionId, pending }, nowMs = Date.now()) {
+  function setPendingPermission({ agentId, provider: provParam, sessionId, pending, requestId: requestIdParam }, nowMs = Date.now()) {
+    const requestId = typeof requestIdParam === "string" && requestIdParam.trim() ? requestIdParam.trim() : null;
     const provider = mapAgentIdToProvider(provParam || agentId);
     if (!provider) return false;
     const providerSessions = sessionsByProvider.get(provider);
@@ -267,6 +392,12 @@ function createHabitatProviderAggregator({
         lastTimestampMs: null,
         lastEventName: "setPendingPermission",
         lastRawState: null,
+        round: 1,
+        roundStatus: "open",
+        currentTurnId: null,
+        closedTurnIds: [],
+        requests: requestId ? { [requestId]: "pending" } : {},
+        pendingSince: nowMs,
         pid: null,
         stateBeforePermission: "busy"
       };
@@ -276,6 +407,16 @@ function createHabitatProviderAggregator({
 
     if (!session) return false;
 
+    // Pedido já visto (pendente ou resolvido): não gera outro destaque.
+    if (pending && requestId && session.requests[requestId] && session.requests[requestId] !== "pending") {
+      return false;
+    }
+    if (pending && requestId) {
+      session.requests[requestId] = "pending";
+      trimRequests(session);
+    }
+    if (!pending) resolveRequests(session, requestId);
+
     if (pending && !session.pendingPermission) {
       session.stateBeforePermission = isActiveState(session.state) ? session.state : "busy";
     }
@@ -283,7 +424,13 @@ function createHabitatProviderAggregator({
     session.pendingPermission = !!pending;
     if (pending) {
       session.state = "needs_approval";
+      session.pendingSince = nowMs;
+      if (session.roundStatus !== "open") {
+        session.round += 1;
+        session.roundStatus = "open";
+      }
     } else {
+      session.pendingSince = 0;
       if (session.state === "needs_approval") {
         session.state = session.stateBeforePermission || "busy";
       }
@@ -310,6 +457,16 @@ function createHabitatProviderAggregator({
               continue;
             }
           } catch {}
+        }
+
+        // Pedido sem resposta por tempo demais expira: o destaque sai e nada é aprovado.
+        if (session.pendingPermission && session.pendingSince > 0 && nowMs - session.pendingSince >= pendingTtlMs) {
+          session.pendingPermission = false;
+          session.pendingSince = 0;
+          resolveRequests(session);
+          if (session.state === "needs_approval") {
+            session.state = session.stateBeforePermission || "busy";
+          }
         }
 
         if ((session.state === "done" || session.state === "error") && !session.errorNeedsAction) {

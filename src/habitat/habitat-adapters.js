@@ -295,6 +295,18 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     state = "needs_approval";
   }
 
+  // Identificadores opcionais da rodada e do pedido, para deduplicar; só texto, nunca conteúdo do pedido.
+  const turnId = firstId(payload.turnId, payload.turn_id, payload.roundId, payload.round_id);
+  const isAskEvent = event === "PermissionRequest" || event === "Elicitation";
+  const requestId = firstId(
+    payload.requestId,
+    payload.request_id,
+    payload.permissionId,
+    isAskEvent ? payload.toolUseId : null,
+    isAskEvent ? payload.tool_use_id : null,
+    isAskEvent ? payload.id : null
+  );
+
   const pid = payload.pid || process.pid;
   const eventId = payload.eventId || `ev_${Math.random().toString(36).slice(2, 9)}`;
   const seq = typeof payload.seq === "number" ? payload.seq : 1;
@@ -314,7 +326,17 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     eventId,
     seq,
     timestampMs,
+    turnId,
+    requestId,
   };
+}
+
+function firstId(...candidates) {
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim()) return c.trim();
+    if (typeof c === "number" && Number.isFinite(c)) return String(c);
+  }
+  return null;
 }
 
 module.exports = {
