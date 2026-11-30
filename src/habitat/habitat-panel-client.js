@@ -80,6 +80,7 @@
   const prefReducedMotion = document.getElementById("pref-reducedMotion");
   const prefClickThrough = document.getElementById("pref-clickThrough");
   const prefCardsEnabled = document.getElementById("pref-cardsEnabled");
+  const prefQuestionCardStyle = document.getElementById("pref-questionCardStyle");
   const prefOpenAtLogin = document.getElementById("pref-openAtLogin");
   const prefLumenBridge = document.getElementById("pref-lumenBridge");
   const prefUpdateNotice = document.getElementById("pref-updateNotice");
@@ -200,6 +201,10 @@
     if (prefReducedMotion) prefReducedMotion.checked = Boolean(prefs.reducedMotion);
     if (prefClickThrough) prefClickThrough.checked = Boolean(prefs.clickThrough);
     if (prefCardsEnabled) prefCardsEnabled.checked = prefs.cardsEnabled !== false;
+    if (prefQuestionCardStyle) {
+      prefQuestionCardStyle.value = prefs.questionCardStyle || "placa";
+      prefQuestionCardStyle.disabled = prefs.cardsEnabled === false;
+    }
     if (prefOpenAtLogin) prefOpenAtLogin.checked = Boolean(prefs.openAtLogin);
     if (prefLumenBridge) prefLumenBridge.checked = prefs.lumenBridge === true;
     if (prefUpdateNotice) prefUpdateNotice.checked = prefs.updateNotice === true;
@@ -372,6 +377,10 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
         });
       }
     });
+  });
+
+  prefQuestionCardStyle?.addEventListener("change", () => {
+    bridge.updatePref("questionCardStyle", prefQuestionCardStyle.value).then((s) => { if (s) render(s); });
   });
 
   const prefMap = [

@@ -9,7 +9,7 @@ const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 
-const { computeHabitatCardBounds, createHabitatCardManager } = require("../src/habitat/habitat-cards");
+const { computeHabitatCardBounds, computeQuestionCardBounds, createHabitatCardManager } = require("../src/habitat/habitat-cards");
 const { createHabitatFocusController } = require("../src/habitat/habitat-focus");
 const hookScriptPath = path.resolve(__dirname, "../hooks/agent-habitat-hook.js");
 
@@ -24,6 +24,37 @@ test("computeHabitatCardBounds positions above stage and flips below when near t
   const stageTop = { x: 100, y: 40, width: 200, height: 100 };
   const boundsBelow = computeHabitatCardBounds({ stageBounds: stageTop, workArea, cardWidth: 100, cardHeight: 50, gap: 10 });
   assert.equal(boundsBelow.y, 150);
+});
+
+test("estilos de aviso são validados e chegam à janela de pergunta", () => {
+  const { normalizeHabitatPrefs } = require("../src/habitat/habitat-prefs");
+  const styles = ["placa", "pergaminho", "bilhete", "estandarte", "correio"];
+  const stageBounds = { x: 240, y: 260, width: 480, height: 288 };
+  const workArea = { x: 0, y: 0, width: 1000, height: 800 };
+  const requests = [];
+  class CardWindow {
+    loadFile(file, options) { requests.push(options.query); }
+    showInactive() {}
+    on() {}
+    isDestroyed() { return false; }
+    close() {}
+  }
+  const manager = createHabitatCardManager({ BrowserWindow: CardWindow, cardHtmlPath: "card.html" });
+  const placements = styles.map((style) => {
+    const prefs = normalizeHabitatPrefs({ questionCardStyle: style });
+    manager.showQuestionCard({ id: style, style: prefs.questionCardStyle, stageBounds, workArea });
+    return computeQuestionCardBounds({ stageBounds, workArea, style });
+  });
+  assert.deepEqual(requests.map(({ style }) => style), styles);
+  assert.equal(new Set(placements.map(({ x, y }) => [x, y].join(","))).size, styles.length);
+  assert.equal(normalizeHabitatPrefs({ questionCardStyle: "__proto__" }).questionCardStyle, "placa");
+  assert.equal(normalizeHabitatPrefs({}).questionCardStyle, "placa");
+
+  const compact = { x: 820, y: 720, width: 160, height: 96 };
+  const docked = computeQuestionCardBounds({ stageBounds: compact, workArea, style: "correio" });
+  assert.ok(docked.x + docked.width <= workArea.width);
+  assert.ok(docked.y + docked.height <= compact.y + 12);
+  manager.dispose();
 });
 
 test("createHabitatCardManager handles permissions, allow, deny, timeout, dismiss, cardsEnabled, completion auto-close", async () => {

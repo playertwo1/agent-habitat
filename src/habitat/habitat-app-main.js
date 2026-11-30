@@ -455,14 +455,22 @@ function runHabitatAppMode(electron) {
         id: `${provider}-${Date.now()}`,
         provider,
         cwdName: (resident && resident.cwdName) || "projeto",
-        summary: (resident && resident.summary) || `Estado: ${state}`,
+        summary: (resident && resident.summary) || (state === "needs_approval"
+          ? "O morador aguarda aprovação."
+          : "O morador aguarda sua resposta."),
         stageBounds,
         workArea
       };
       if (state === "done") {
         if (doneSigns.show(provider, Date.now()) && stageLoop) stageLoop.wake();
       } else if (state === "waiting_input" || state === "needs_approval") {
-        cardManager.showQuestionCard(cardOpts);
+        const { canvas, stations } = currentTheme().manifest;
+        const anchor = stations[provider]?.anchor;
+        cardManager.showQuestionCard({
+          ...cardOpts,
+          style: prefs.questionCardStyle,
+          residentAnchor: anchor && [anchor.x / canvas.width, (anchor.y - 34) / canvas.height],
+        });
       }
     }
   });
