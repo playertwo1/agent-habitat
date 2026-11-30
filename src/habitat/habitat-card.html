@@ -4,108 +4,165 @@
   <meta charset="UTF-8">
   <title>Agent Habitat — Card</title>
   <style>
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        transition: none !important;
-        animation: none !important;
-      }
-    }
-    :focus-visible, button:focus-visible {
-      outline: 2px solid #FFC45C;
-      outline-offset: 2px;
+    :root {
+      color-scheme: light;
+      font: 13px/1.35 "Segoe UI", sans-serif;
+      color: #392415;
     }
     body {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      height: 100dvh;
       margin: 0;
-      padding: 12px;
-      background-color: #24232A;
-      color: #F6EADB;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 13px;
-      user-select: none;
+      padding: 4px 6px 14px;
+      background: transparent;
     }
     .card-container {
-      background-color: #2E2C36;
-      border: 1px solid #3E3B49;
-      border-radius: 8px;
-      padding: 12px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 7px 10px 8px;
+      border: 4px solid #714728;
+      background: #f5dfb5;
+      box-shadow: inset 0 0 0 1px #ad7b47, 0 0 0 2px #392419, 0 3px 6px #321d1670;
+    }
+    .card-container::after {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: 100%;
+      left: calc(50% - 6px);
+      width: 12px;
+      height: 16px;
+      background: linear-gradient(90deg, #3e2619 2px, #ad7546 2px 5px, #754a2c 5px 10px, #3e2619 10px);
+      pointer-events: none;
+    }
+    [data-style="pergaminho"] .card-container {
+      border-inline: 7px solid #a16c35;
+      border-block: 5px solid #795027;
+      border-radius: 10px 6px 10px 6px;
+      background: #f7e2b1;
+    }
+    [data-style="pergaminho"] .card-container::after {
+      inset: auto 5px 100%;
+      width: auto;
+      height: 6px;
+      border: 1px solid #5a371f;
+      border-radius: 3px;
+      background: #a27240;
+    }
+    [data-style="bilhete"] .card-container {
+      border: 3px solid #665985;
+      border-radius: 9px;
+      background: #f8efd9;
+      box-shadow: 0 2px 5px #321d1670;
+    }
+    [data-style="bilhete"] .provider { background: #665985; }
+    [data-style="bilhete"] .card-container::after {
+      width: 18px;
+      height: 12px;
+      background: #665985;
+      clip-path: polygon(0 0, 100% 0, 62% 55%, 42% 100%, 42% 55%);
+    }
+    [data-style="estandarte"] .card-container {
+      border-color: #2d405e;
+      border-top-width: 7px;
+      box-shadow: inset 0 0 0 2px #ac7a35, 0 0 0 2px #26334a, 0 3px 5px #251f1a70;
+    }
+    [data-style="estandarte"] .provider { background: #344b6c; }
+    [data-style="estandarte"] .card-container::after {
+      left: 0;
+      width: 100%;
+      height: 11px;
+      background: #2d405e;
+      clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 25%, 0 100%);
+    }
+    [data-style="correio"] .card-container {
+      border: 3px solid #894637;
+      background: #fff0d4;
+      box-shadow: inset 0 0 0 1px #c49772, 0 2px 5px #321d1670;
+    }
+    [data-style="correio"] .provider { background: #894637; }
+    [data-style="correio"] .card-container::after {
+      left: 14px;
+      width: 24px;
+      height: 15px;
+      box-sizing: border-box;
+      border-bottom: 4px solid #603c28;
+      background: linear-gradient(90deg, #9e4f3c 0 18px, #70452d 18px);
     }
     .header {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: wrap;
     }
     .title {
-      font-weight: 600;
-      color: #FFC45C;
-      font-size: 14px;
+      margin: 0;
+      font: bold 14px/1.2 Georgia, serif;
     }
     .provider {
+      color: #fff1d6;
+      background: #725235;
+      padding: 1px 5px;
       font-size: 11px;
-      background: #3E3B49;
-      padding: 2px 6px;
-      border-radius: 4px;
-      color: #F6EADB;
     }
-    .content {
-      margin-bottom: 12px;
-      line-height: 1.4;
-      word-break: break-word;
+    .meta, .content {
+      margin: 3px 0 0;
+      overflow-wrap: anywhere;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #89603b #e9cc9c;
     }
     .meta {
+      flex: 0 0 auto;
+      max-height: 1.35em;
       font-size: 11px;
-      color: #A09FA6;
-      margin-bottom: 12px;
+      color: #614428;
+    }
+    .content {
+      flex: 0 1 auto;
+      min-height: 1.35em;
     }
     .actions {
       display: flex;
-      gap: 8px;
       flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
     }
     button {
-      background: #3E3B49;
-      color: #F6EADB;
-      border: none;
-      padding: 6px 12px;
-      border-radius: 4px;
+      background: #ead0a0;
+      color: #432819;
+      border: 1px solid #8a5b35;
+      min-height: 26px;
+      padding: 2px 7px;
+      font: 600 12px "Segoe UI", sans-serif;
       cursor: pointer;
-      font-weight: 500;
-      font-size: 12px;
-      transition: background 0.15s;
     }
-    button:hover {
-      background: #4E4B5B;
-    }
-    button.primary {
-      background: #FFC45C;
-      color: #24232A;
-      font-weight: 600;
-    }
-    button.primary:hover {
-      background: #FFD47C;
-    }
-    button.danger {
-      background: #D9534F;
-      color: #FFF;
-    }
-    button.danger:hover {
-      background: #C9302C;
-    }
+    button:hover { background: #ffedc9; }
+    button.primary { background: #684229; color: #fff4d9; }
+    button.primary:hover { background: #51311e; }
+    button.danger { background: #803d32; color: #fff4d9; }
+    button.danger:hover { background: #642f26; }
+    :focus-visible { outline: 2px solid #4f331f; outline-offset: 2px; }
   </style>
 </head>
 <body>
-  <div class="card-container">
+  <main class="card-container" aria-labelledby="card-title">
     <div class="header">
-      <span class="title" id="card-title">Solicitação de Ação</span>
+      <h1 class="title" id="card-title">Solicitação de Ação</h1>
       <span class="provider" id="card-provider">provedor</span>
     </div>
-    <div class="meta" id="card-meta">Projeto: --</div>
-    <div class="content" id="card-content">Carregando detalhes da atividade...</div>
+    <p class="meta" id="card-meta"></p>
+    <p class="content" id="card-content"></p>
     <div class="actions" id="card-actions">
       <!-- Inserido dinamicamente -->
     </div>
-  </div>
+  </main>
 
   <script>
     const params = new URLSearchParams(window.location.search);
@@ -114,9 +171,13 @@
     const cwdName = params.get("cwdName") || "Geral";
     const summary = params.get("summary") || "Ação pendente";
     const type = params.get("type") || "permission";
+    document.body.dataset.style = type === "question" ? (params.get("style") || "placa") : "placa";
 
-    document.getElementById("card-provider").textContent = provider;
-    document.getElementById("card-meta").textContent = `Projeto: ${cwdName}`;
+    const nomes = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+    document.getElementById("card-provider").textContent = Object.hasOwn(nomes, provider) ? nomes[provider] : "Habitat";
+    const project = document.getElementById("card-meta");
+    project.textContent = `Projeto: ${cwdName}`;
+    project.title = project.textContent;
     document.getElementById("card-content").textContent = summary;
 
     const titleEl = document.getElementById("card-title");
@@ -135,8 +196,8 @@
     } else if (type === "question") {
       titleEl.textContent = "Pergunta do Morador";
       actionsEl.innerHTML = `
-        <button id="btn-focus">Focar janela</button>
-        <button class="primary" id="btn-dismiss">Fechar</button>
+        <button class="primary" id="btn-focus">Focar janela</button>
+        <button id="btn-dismiss">Fechar</button>
       `;
     } else {
       titleEl.textContent = "Atividade Concluída";

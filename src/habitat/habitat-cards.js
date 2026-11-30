@@ -1,5 +1,37 @@
 "use strict";
 
+const QUESTION_CARD_POSITIONS = Object.freeze({
+  "placa": [0.74, 0.78],
+  "pergaminho": [0.69, 0.58],
+  "bilhete": [0.50, 0.64],
+  "estandarte": [0.71, 0.46],
+  "correio": [0.24, 0.80],
+});
+
+function normalizeQuestionCardStyle(style) {
+  return typeof style === "string" && Object.hasOwn(QUESTION_CARD_POSITIONS, style) ? style : "placa";
+}
+
+function computeQuestionCardBounds({ stageBounds, workArea, style, residentAnchor }) {
+  const cardWidth = Math.min(280, Math.max(216, Math.round((stageBounds?.width || 0) * 0.61)), workArea?.width || 280);
+  const cardHeight = Math.min(176, workArea?.height || 176);
+  if (!stageBounds || !workArea || stageBounds.height < 190) {
+    return computeHabitatCardBounds({ stageBounds, workArea, cardWidth, cardHeight, gap: -12 });
+  }
+
+  const [fx, fy] = style === "bilhete" && residentAnchor
+    ? residentAnchor
+    : QUESTION_CARD_POSITIONS[normalizeQuestionCardStyle(style)];
+  const x = Math.round(stageBounds.x + stageBounds.width * fx - cardWidth / 2);
+  const y = Math.round(stageBounds.y + stageBounds.height * fy - cardHeight);
+  return {
+    x: Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - cardWidth)),
+    y: Math.max(workArea.y, Math.min(y, workArea.y + workArea.height - cardHeight)),
+    width: cardWidth,
+    height: cardHeight,
+  };
+}
+
 function computeHabitatCardBounds({ stageBounds, workArea, cardWidth = 312, cardHeight = 148, gap = 10 }) {
   if (!stageBounds || !workArea) {
     return { x: 0, y: 0, width: cardWidth, height: cardHeight };
@@ -119,14 +151,14 @@ function createHabitatCardManager({
     });
   }
 
-  function showQuestionCard({ id, provider, cwdName, summary, stageBounds, workArea }) {
+  function showQuestionCard({ id, provider, cwdName, summary, stageBounds, workArea, style, residentAnchor }) {
     if (!cardsEnabled) return;
     const cardRecord = { type: "question", resolve: () => {}, win: null };
     activeCards.set(id, cardRecord);
 
     if (BrowserWindow && cardHtmlPath) {
       try {
-        const bounds = computeHabitatCardBounds({ stageBounds, workArea });
+        const bounds = computeQuestionCardBounds({ stageBounds, workArea, style, residentAnchor });
         const win = new BrowserWindow({
           x: bounds.x,
           y: bounds.y,
@@ -144,7 +176,7 @@ function createHabitatCardManager({
             nodeIntegration: false,
           },
         });
-        win.loadFile(cardHtmlPath, { query: { id, provider, cwdName, summary, type: "question" } });
+        win.loadFile(cardHtmlPath, { query: { id, provider, cwdName, summary, type: "question", style: normalizeQuestionCardStyle(style) } });
         win.showInactive();
         win.on("closed", () => dismissCard(id));
         cardRecord.win = win;
@@ -235,5 +267,7 @@ function createHabitatCardManager({
 
 module.exports = {
   computeHabitatCardBounds,
+  computeQuestionCardBounds,
+  normalizeQuestionCardStyle,
   createHabitatCardManager,
 };

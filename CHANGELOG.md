@@ -4,6 +4,11 @@ Todas as mudanças relevantes do **Agent Habitat** são documentadas neste arqui
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-29
+
+### Adicionado
+- Cinco estilos para o aviso de atenção em Ajustes, com escolha salva e posição integrada à ilha.
+
 ## [0.3.2] - 2026-11-29
 
 ### Corrigido

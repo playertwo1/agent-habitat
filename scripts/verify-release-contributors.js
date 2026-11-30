@@ -8,6 +8,9 @@ const { execFileSync } = require("node:child_process");
 
 const IDENTITY_OVERRIDES = new Map(Object.entries({
   "rullerzhou@gmail.com": null,
+  "fael@live.de": null,
+  "21163889+playertwo1@users.noreply.github.com": null,
+  "playertwo1@users.noreply.github.com": null,
   "228746293+rullerzhou-afk@users.noreply.github.com": null,
   "cursoragent@cursor.com": null,
   "noreply@anthropic.com": null,

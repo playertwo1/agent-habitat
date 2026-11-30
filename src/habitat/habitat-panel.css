@@ -497,3 +497,19 @@ body {
 /* P1.2 — histórico */
 .history-list { display: flex; flex-direction: column; gap: 8px; }
 .history-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--surface-color); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 14px; font-size: 0.9rem; }
+
+.question-style-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.question-style-row select {
+  color-scheme: dark;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 2px 6px;
+  color: var(--text-main);
+  background: var(--bg-color);
+  border: 1px solid var(--border-color);
+}
