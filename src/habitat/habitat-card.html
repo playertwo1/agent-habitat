@@ -142,12 +142,16 @@
       padding: 2px 7px;
       font: 600 12px "Segoe UI", sans-serif;
       cursor: pointer;
+      transition: background-color 120ms ease-out;
     }
     button:hover { background: #ffedc9; }
     button.primary { background: #684229; color: #fff4d9; }
     button.primary:hover { background: #51311e; }
     button.danger { background: #803d32; color: #fff4d9; }
     button.danger:hover { background: #642f26; }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
+    }
     :focus-visible { outline: 2px solid #4f331f; outline-offset: 2px; }
   </style>
 </head>
