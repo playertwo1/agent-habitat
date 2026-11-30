@@ -4,6 +4,11 @@ Todas as mudanças relevantes do **Agent Habitat** são documentadas neste arqui
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-11-30
+
+### Corrigido
+- O aviso de atenção fecha automaticamente quando o morador deixa de aguardar uma resposta.
+
 ## [0.3.3] - 2026-11-29
 
 ### Adicionado
