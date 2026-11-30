@@ -99,6 +99,21 @@ test("createHabitatCardManager handles permissions, allow, deny, timeout, dismis
   manager.dispose();
 });
 
+test("encerra apenas o aviso de atenção do provedor que mudou de estado", async () => {
+  const manager = createHabitatCardManager();
+  const permission = manager.requestPermission({ id: "permissão", provider: "claude" });
+  try {
+    manager.showQuestionCard({ id: "claude", provider: "claude" });
+    manager.showQuestionCard({ id: "codex", provider: "codex" });
+    manager.dismissQuestionCardsForProvider("claude");
+    assert.deepEqual(manager.getActiveCards(), ["permissão", "codex"]);
+    manager.resolveCardDecision("permissão", "allow");
+    assert.deepEqual(await permission, { decision: "allow" });
+  } finally {
+    manager.dispose();
+  }
+});
+
 test("createHabitatFocusController tries pids in order and falls back", async () => {
   const tried = [];
   const controller = createHabitatFocusController({

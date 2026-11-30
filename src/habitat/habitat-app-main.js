@@ -448,6 +448,7 @@ function runHabitatAppMode(electron) {
       return decisionResult.decision || "ask";
     },
     onStateTransition: ({ provider, state, resident }) => {
+      cardManager.dismissQuestionCardsForProvider(provider);
       if (demoMode || !prefs.cardsEnabled || !renderWin || renderWin.isDestroyed()) return;
       const stageBounds = renderWin.getBounds();
       const workArea = resolveTargetDisplayWorkArea({ bounds: stageBounds, ...getDisplaysSnapshot() });

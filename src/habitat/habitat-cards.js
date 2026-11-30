@@ -76,13 +76,19 @@ function createHabitatCardManager({
   function dismissCard(id) {
     const card = activeCards.get(id);
     if (!card) return;
+    activeCards.delete(id);
     if (card.timer) clearTimeout(card.timer);
     if (card.win && !card.win.isDestroyed()) {
       try { card.win.close(); } catch {}
     }
-    activeCards.delete(id);
     if (card.type === "permission") {
       card.resolve({ decision: "ask" });
+    }
+  }
+
+  function dismissQuestionCardsForProvider(provider) {
+    for (const [id, card] of activeCards) {
+      if (card.type === "question" && card.provider === provider) dismissCard(id);
     }
   }
 
@@ -153,7 +159,7 @@ function createHabitatCardManager({
 
   function showQuestionCard({ id, provider, cwdName, summary, stageBounds, workArea, style, residentAnchor }) {
     if (!cardsEnabled) return;
-    const cardRecord = { type: "question", resolve: () => {}, win: null };
+    const cardRecord = { type: "question", provider, resolve: () => {}, win: null };
     activeCards.set(id, cardRecord);
 
     if (BrowserWindow && cardHtmlPath) {
@@ -178,7 +184,9 @@ function createHabitatCardManager({
         });
         win.loadFile(cardHtmlPath, { query: { id, provider, cwdName, summary, type: "question", style: normalizeQuestionCardStyle(style) } });
         win.showInactive();
-        win.on("closed", () => dismissCard(id));
+        win.on("closed", () => {
+          if (activeCards.get(id) === cardRecord) dismissCard(id);
+        });
         cardRecord.win = win;
       } catch {}
     }
@@ -257,6 +265,7 @@ function createHabitatCardManager({
     showCompletionCard,
     resolveCardDecision,
     dismissCard,
+    dismissQuestionCardsForProvider,
     getActiveCards,
     setCardsEnabled,
     handleFocusAction,
