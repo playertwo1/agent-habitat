@@ -14,16 +14,25 @@ const MAX_CWD = 500;
 
 function createHistoryStore({ filePath } = {}) {
   let rows = [];
+  let completions = [];
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    if (parsed && parsed.version === 1 && Array.isArray(parsed.sessions)) rows = parsed.sessions;
+    if (parsed && parsed.version === 1 && Array.isArray(parsed.sessions)) {
+      rows = parsed.sessions;
+      if (Array.isArray(parsed.completions)) {
+        completions = parsed.completions.filter(turn =>
+          turn && ["claude", "codex", "antigravity"].includes(turn.provider) &&
+          typeof turn.project === "string" && Number.isFinite(turn.at)
+        ).slice(0, 24);
+      }
+    }
   } catch {}
   let lastWriteAt = 0;
 
   function save(nowMs) {
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      writeJsonAtomic(filePath, { version: 1, sessions: rows });
+      writeJsonAtomic(filePath, { version: 1, sessions: rows, completions });
       lastWriteAt = nowMs;
     } catch {}
   }
@@ -50,7 +59,23 @@ function createHistoryStore({ filePath } = {}) {
   const find = (provider, sessionId) => rows.find((r) => r.provider === provider && r.sessionId === sessionId) || null;
 
   // shortcut: o último evento de uma sessão pode ficar até 30 s sem gravar; só afeta o horário exibido após queda do app.
-  return { record, recent, find };
+  function recordCompletion({ provider, project }, nowMs = Date.now()) {
+    if (!["claude", "codex", "antigravity"].includes(provider)) return;
+    completions.unshift({
+      provider,
+      project: typeof project === "string" && project ? project.slice(0, 160) : "Projeto desconhecido",
+      at: nowMs,
+    });
+    completions.length = Math.min(completions.length, 24);
+    save(nowMs);
+  }
+
+  function completedToday(nowMs = Date.now(), limit = 3) {
+    const today = new Date(nowMs).toDateString();
+    return completions.filter(turn => new Date(turn.at).toDateString() === today).slice(0, limit);
+  }
+
+  return { record, recent, find, recordCompletion, completedToday };
 }
 
 const ACTIVE_WINDOW_MS = 60_000;

@@ -43,6 +43,10 @@
           <button class="demo-btn metrics-period" id="metrics-period-week" aria-pressed="false">7 dias</button>
         </div>
 
+        <section class="settings-card" aria-labelledby="mural-title">
+          <h3 id="mural-title">Mural de hoje</h3>
+          <div id="daily-board"></div>
+        </section>
         <div class="residents-grid" id="residents-grid">
           <!-- Inserido dinamicamente via client.js -->
         </div>
@@ -93,6 +97,11 @@
           </div>
         </div>
 
+        <div class="settings-card">
+          <h3>Aparência dos moradores</h3>
+          <div class="toggles-list" id="resident-options"></div>
+        </div>
+
         <div class="settings-card" id="theme-card" hidden>
           <h3>Tema do habitat</h3>
           <div class="scale-options" id="theme-options"></div>
@@ -105,6 +114,8 @@
             <label class="toggle-row"><input type="checkbox" data-garden="campfire"> Fogueira</label>
             <label class="toggle-row"><input type="checkbox" data-garden="kitten"> Gatinho dormindo</label>
             <label class="toggle-row"><input type="checkbox" data-garden="mailbox"> Caixa de correio</label>
+            <label class="toggle-row"><input type="checkbox" data-garden="lantern"> Lampião junto à porta</label>
+            <label class="toggle-row"><input type="checkbox" data-garden="planter"> Vaso junto à trilha</label>
           </div>
           <div class="scale-options">
             <label><input type="radio" name="light-mode" value="auto" checked> Luz automática (relógio do Windows)</label>

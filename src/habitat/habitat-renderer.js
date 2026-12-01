@@ -254,6 +254,51 @@ function createHabitatRenderer({ container, manifest, manifestDirUrl, atomMetaMa
     }
   }
 
+  function sceneIcon(markup, size) {
+    const icon = document.createElement('div');
+    icon.style.cssText = 'position:absolute;pointer-events:none;display:none;';
+    icon.style.width = icon.style.height = size + 'px';
+    icon.innerHTML = '<svg width="100%" height="100%" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">' + markup + '</svg>';
+    return icon;
+  }
+
+  const questionArt = '<path fill="#302638" d="M1 2h14v10H8l-4 3v-3H1z"/><path fill="#eee2ce" d="M2 3h12v8H7l-2 2v-2H2z"/><path fill="#456487" d="M6 5h4v2H8v2H7V7h2V6H6zm1 5h1v1H7z"/>';
+  const lanternArt = '<path fill="#56352c" d="M6 1h4v3h3v2h-1v7h1v2H3v-2h1V6H3V4h3z"/><path fill="#d88749" d="M5 6h6v7H5z"/><path fill="#ffd780" d="M6 7h4v5H6z"/><path fill="#fff0b0" d="M7 8h2v3H7z"/>';
+  const badgeLayer = document.createElement('div');
+  badgeLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:100;';
+  stage.appendChild(badgeLayer);
+
+  const stationBadges = {};
+  for (const provider of Object.keys(manifest.stations)) {
+    const question = sceneIcon(questionArt, 19);
+    const approval = sceneIcon(lanternArt, 17);
+    badgeLayer.append(question, approval);
+    stationBadges[provider] = { question, approval };
+  }
+
+  const decor = {};
+  for (const [key, file, dx, dy] of [
+    ['lantern', 'lampiao.png', 27, 0],
+    ['planter', 'vaso.png', -26, 4],
+  ]) {
+    const icon = document.createElement('img');
+    icon.alt = '';
+    icon.src = new URL('../objetos/' + file, manifestDirUrl).href;
+    icon.style.cssText = 'position:absolute;width:16px;height:16px;image-rendering:pixelated;display:none;';
+    icon.style.left = (manifest.doorAnchor.x + dx - 8) + 'px';
+    icon.style.top = (manifest.doorAnchor.y + dy - 16) + 'px';
+    badgeLayer.appendChild(icon);
+    decor[key] = icon;
+  }
+
+  // O vapor de repouso reutiliza a arte da chaminé e anima só uma camada.
+  // Não acorda o ciclo de renderização do Habitat em 000.
+  const quietSmoke = smokeEl.cloneNode(false);
+  quietSmoke.alt = '';
+  quietSmoke.style.opacity = '0';
+  stage.insertBefore(quietSmoke, smokeEl.nextSibling);
+  let quietSmokeAnimation = null;
+
   const actorElements = {};
 
   for (const [provider, station] of Object.entries(manifest.stations)) {
@@ -274,6 +319,13 @@ function createHabitatRenderer({ container, manifest, manifestDirUrl, atomMetaMa
       obj.style.pointerEvents = 'none';
       wrapper.appendChild(obj);
       actorElements[provider] = { type: 'svg', wrapper, obj, actorDef, currentUrl: '' };
+    } else if (actorDef.kind === 'image') {
+      const image = document.createElement('img');
+      image.style.width = '100%';
+      image.style.height = '100%';
+      image.style.imageRendering = 'pixelated';
+      wrapper.appendChild(image);
+      actorElements[provider] = { type: 'image', wrapper, image, actorDef, currentUrl: '' };
     } else if (actorDef.kind === 'spritesheet-webp') {
       const cvs = document.createElement('canvas');
       cvs.style.width = '100%';
@@ -351,6 +403,45 @@ function createHabitatRenderer({ container, manifest, manifestDirUrl, atomMetaMa
       smokeEl.src = smokeFrameUrls[idx];
     } else {
       smokeEl.style.display = 'none';
+    }
+
+    const quiet = !snapshot.reducedMotion && smokeFrameUrls.length > 0 &&
+      doorStateKey === 'closed' && snapshot.cottage.lights !== 'amber' &&
+      Object.values(snapshot.residents).every(resident => resident.presence === 'inside');
+    if (quiet && !quietSmokeAnimation) {
+      quietSmoke.src = smokeFrameUrls[0];
+      quietSmoke.style.display = 'block';
+      quietSmokeAnimation = quietSmoke.animate([
+        { opacity: 0, transform: 'translateY(0)', offset: 0 },
+        { opacity: 0, transform: 'translateY(0)', offset: 0.85 },
+        { opacity: 0.36, transform: 'translateY(-2px)', offset: 0.91 },
+        { opacity: 0, transform: 'translateY(-7px)', offset: 1 },
+      ], { duration: 36000, iterations: Infinity });
+    } else if (!quiet && quietSmokeAnimation) {
+      quietSmokeAnimation.cancel();
+      quietSmokeAnimation = null;
+      quietSmoke.style.display = 'none';
+    }
+
+    for (const [key, icon] of Object.entries(decor)) {
+      icon.style.display = snapshot.garden?.items?.includes(key) ? 'block' : 'none';
+      icon.style.filter = snapshot.garden?.night && key === 'planter' ? 'brightness(0.65)' : '';
+    }
+    for (const [provider, { question, approval }] of Object.entries(stationBadges)) {
+      const resident = snapshot.residents[provider];
+      const visible = resident && resident.presence !== 'inside';
+      const state = visible ? resident.logicalState || resident.state : null;
+      question.style.display = state === 'waiting_input' ? 'block' : 'none';
+      approval.style.display = state === 'needs_approval' ? 'block' : 'none';
+      if (state === 'waiting_input') {
+        question.style.left = (resident.x - 9) + 'px';
+        question.style.top = (resident.y - 42) + 'px';
+      }
+      if (state === 'needs_approval') {
+        const anchor = manifest.stations[provider].anchor;
+        approval.style.left = (anchor.x + 15) + 'px';
+        approval.style.top = (anchor.y - 20) + 'px';
+      }
     }
 
     renderDoneSigns(snapshot.doneSigns, snapshot.doneSignArt);
@@ -431,16 +522,26 @@ function createHabitatRenderer({ container, manifest, manifestDirUrl, atomMetaMa
           : (res.visualClip || 'busy');
         const helperCount = snapshot.helpers ? (snapshot.helpers[provider] || 0) : 0;
         const picked = chooseClip(provider, baseKey, actorDef, snapshot, helperCount);
-        const clipDef = picked.def;
+        const character = manifest.stations[provider].character;
+        const carrying = res.presence === 'entering' && character === 'cloudling' &&
+          Array.isArray(actorDef.clips.busy) && actorDef.clips.busy.includes('cloudling-carrying.svg');
+        const clipDef = carrying ? 'cloudling-carrying.svg' : picked.def;
         const mo = res.presence === 'outside' ? codeMotion(picked.clipKey, picked.elapsed, snapshot.nowMs || Date.now(), snapshot.reducedMotion) : { dx: 0, dy: 0, look: false };
+        const transition = !snapshot.reducedMotion && (res.presence === 'entering' || res.presence === 'exiting');
+        const step = transition ? Math.sin((snapshot.nowMs || Date.now()) / 85) : 0;
+        if (transition && character === 'clawd') mo.dy -= Math.abs(step) * 2;
+        if (transition && character === 'cloudling') mo.dx += step * 1.5;
+        actElInfo.wrapper.style.filter = transition && res.presence === 'entering' && character === 'atom'
+          ? 'drop-shadow(0 0 3px rgba(196,168,255,0.7))' : '';
         const scaleX = (res.facing === 'left' ? -1 : 1) * (mo.look ? -1 : 1);
         actElInfo.wrapper.style.transform = `translate(${mo.dx.toFixed(2)}px, ${mo.dy.toFixed(2)}px) scaleX(${scaleX})`;
 
-        if (actElInfo.type === 'svg' && typeof clipDef === 'string') {
+        if ((actElInfo.type === 'svg' || actElInfo.type === 'image') && typeof clipDef === 'string') {
           const svgUrl = new URL(`${actorDef.baseDir}/${clipDef}`, manifestDirUrl).href;
           if (actElInfo.currentUrl !== svgUrl) {
             actElInfo.currentUrl = svgUrl;
-            actElInfo.obj.data = svgUrl;
+            if (actElInfo.type === 'svg') actElInfo.obj.data = svgUrl;
+            else actElInfo.image.src = svgUrl;
           }
         } else if (actElInfo.type === 'spritesheet' && clipDef && typeof clipDef === 'object') {
           const sheetUrl = new URL(`${actorDef.baseDir}/${clipDef.sheet}`, manifestDirUrl).href;
@@ -451,7 +552,7 @@ function createHabitatRenderer({ container, manifest, manifestDirUrl, atomMetaMa
             if (!actElInfo.pendingDraw || actElInfo.pendingDraw.sheetUrl !== sheetUrl) return;
             const curSnap = actElInfo.pendingDraw.snapshot;
             const curClip = actElInfo.pendingDraw.clipDef;
-            const meta = (atomMetaMap && atomMetaMap[curClip.meta]) || { w: 150, h: 120, cols: 10, durations: [100] };
+            const meta = curClip.frameInfo || (atomMetaMap && atomMetaMap[curClip.meta]) || { w: 150, h: 120, cols: 10, durations: [100] };
             const frameW = meta.w || 150;
             const frameH = meta.h || 120;
             const cols = meta.cols || 10;

@@ -7,6 +7,8 @@ const { normalizeGarden, normalizeLightMode } = require("./habitat-garden");
 const { normalizeTheme } = require("./habitat-themes");
 const { normalizeQuestionCardStyle } = require("./habitat-cards");
 
+const { normalizeResidents } = require("./habitat-residents");
+
 const HABITAT_ALLOWED_SCALES = Object.freeze([0.5, 1, 1.5, 2]);
 
 const DEFAULT_HABITAT_PREFS = Object.freeze({
@@ -26,6 +28,7 @@ const DEFAULT_HABITAT_PREFS = Object.freeze({
   garden: normalizeGarden(null),
   lightMode: "auto",
   theme: "cozy-cottage-v2",
+  residents: Object.freeze({}),
 });
 
 function normalizeHabitatPrefs(input) {
@@ -76,6 +79,7 @@ function normalizeHabitatPrefs(input) {
   prefs.garden = normalizeGarden(input.garden);
   prefs.lightMode = normalizeLightMode(input.lightMode);
   prefs.theme = normalizeTheme(input.theme);
+  prefs.residents = normalizeResidents(input.residents);
   prefs.questionCardStyle = normalizeQuestionCardStyle(input.questionCardStyle);
 
   // windowPosition

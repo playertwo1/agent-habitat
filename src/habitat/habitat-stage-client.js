@@ -10,9 +10,10 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!payload || !payload.manifest) return;
     const { manifest, manifestDirUrl, atomMetaMap, scale, reducedMotion, snapshot } = payload;
 
-    if (renderer && rendererThemeId !== manifest.id) renderer = null; // tema trocado: recria o cenário
+    const rendererKey = payload.rendererKey || manifest.id;
+    if (renderer && rendererThemeId !== rendererKey) renderer = null; // tema trocado: recria o cenário
     if (!renderer) {
-      rendererThemeId = manifest.id;
+      rendererThemeId = rendererKey;
       renderer = window.createHabitatRenderer({
         container,
         manifest,

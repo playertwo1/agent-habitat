@@ -188,3 +188,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Variantes do Atom
+
+Importadas de https://github.com/Arnav8452/atom/tree/a85827fd/assets sob a licença MIT do repositório, preservada em assets/habitat/actors/atom-variantes/LICENSE.txt. Direitos autorais de 2026, Antigravity Atom Contributors. The Mad Scientist é creditado a Omkar Joshi e Atomic Neon Cat a the-kringel no histórico do projeto. Os arquivos WebP e JSON usados pela cena são os originais. Para os trajes com lacunas de animação, o Habitat usa o clipe equivalente do traje base do guarda-roupa.

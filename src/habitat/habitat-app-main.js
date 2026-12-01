@@ -9,6 +9,7 @@ const { loadHabitatPrefs, saveHabitatPrefs } = require("./habitat-prefs");
 const { checkForUpdate, compareSemver, releaseUrl } = require("./habitat-update-notice");
 const { resolveGardenState } = require("./habitat-garden");
 const { launchCodexResume, tryLaunchSemWt } = require("./habitat-codex-launch");
+const { OPTIONS: residentOptions, PROVIDERS: residentProviders, normalizeResidents, applyResidents } = require("./habitat-residents");
 const { loadTheme, listThemes } = require("./habitat-themes");
 const { computeHabitatHitRects, classifyHabitatHitPoint } = require("./habitat-hit-geometry");
 const { createHitWindowActivationRuntime } = require("../win-hit-window-activation");
@@ -268,7 +269,7 @@ function resolveAggregatorSession(runtime, fullSnap, providerId) {
   return null;
 }
 
-function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice } = {}) {
+function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice, completedToday } = {}) {
   const now = Date.now();
   const fullSnap = runtime && typeof runtime.getSnapshot === "function" ? runtime.getSnapshot(now) : null;
   const demoSnap = demoMode && demoSceneMachine && typeof demoSceneMachine.getSnapshot === "function"
@@ -302,7 +303,9 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
     residents: residentList,
     metrics: { quota: quota || null, usage: usage || null },
     history: history || [],
+    completedToday: demoMode ? [] : completedToday || [],
     themes: themes || [],
+    residentOptions,
     updateNotice: updateNotice || null,
     diagnostics: diagnostics || computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false })
   };
@@ -448,6 +451,9 @@ function runHabitatAppMode(electron) {
       return decisionResult.decision || "ask";
     },
     onStateTransition: ({ provider, state, resident }) => {
+      if (!demoMode && state === "done") {
+        historyStore.recordCompletion({ provider, project: resident?.cwdName });
+      }
       cardManager.dismissQuestionCardsForProvider(provider);
       if (demoMode || !prefs.cardsEnabled || !renderWin || renderWin.isDestroyed()) return;
       const stageBounds = renderWin.getBounds();
@@ -495,6 +501,7 @@ function runHabitatAppMode(electron) {
       quota: readHabitatQuota(),
       usage: { today: usageCounter.getUsage("today"), week: usageCounter.getUsage("7d") },
       history: buildHistoryView(historyStore, historyDeps()),
+      completedToday: historyStore.completedToday(),
       themes: listThemes({ repoRoot }),
       updateNotice: currentUpdateNotice()
     });
@@ -560,6 +567,7 @@ function runHabitatAppMode(electron) {
       garden,
       doneSigns: signs,
       theme: theme.id,
+      residents: prefs.residents,
       nowMs: 0,
       scale: scaleVal,
       reducedMotion: !!prefs.reducedMotion
@@ -568,7 +576,8 @@ function runHabitatAppMode(electron) {
     if (force || !idle000 || sceneKey !== lastRenderSceneKey) {
       lastRenderSceneKey = sceneKey;
       renderWin.webContents.send("habitat-stage:render", {
-        manifest: theme.manifest,
+        manifest: applyResidents(theme.manifest, prefs.residents),
+        rendererKey: JSON.stringify([theme.id, prefs.residents]),
         manifestDirUrl: theme.dirUrl,
         atomMetaMap,
         scale: scaleVal,
@@ -831,7 +840,15 @@ function runHabitatAppMode(electron) {
     });
 
     ipcMain.handle("habitat:update-pref", (event, key, val) => {
-      prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { [key]: val } });
+      let patch = { [key]: val };
+      if (key === "resident") {
+        if (!residentProviders.includes(val?.provider)) return getPanelState();
+        patch = { residents: normalizeResidents({
+          ...prefs.residents,
+          [val.provider]: val.character,
+        }) };
+      }
+      prefs = saveHabitatPrefs({ filePath: prefsPath, patch });
       if (key === "openAtLogin" && typeof app.setLoginItemSettings === "function") {
         app.setLoginItemSettings({ openAtLogin: !!prefs.openAtLogin });
       }
