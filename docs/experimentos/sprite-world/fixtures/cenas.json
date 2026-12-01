@@ -1,0 +1,79 @@
+{
+  "schema": "sprite-world-demo-cases-v1",
+  "providerOrder": [
+    "claude",
+    "codex",
+    "antigravity"
+  ],
+  "scenarios": [
+    {
+      "name": "simultaneidade e retorno",
+      "steps": [
+        {
+          "states": {
+            "claude": [],
+            "codex": [],
+            "antigravity": []
+          },
+          "mask": "000"
+        },
+        {
+          "states": {
+            "claude": [
+              "working"
+            ],
+            "codex": [
+              "waiting"
+            ],
+            "antigravity": [
+              "unknown"
+            ]
+          },
+          "mask": "110"
+        },
+        {
+          "states": {
+            "claude": [
+              "idle",
+              "working"
+            ],
+            "codex": [
+              "idle"
+            ],
+            "antigravity": []
+          },
+          "mask": "100"
+        },
+        {
+          "states": {
+            "claude": [
+              "idle"
+            ],
+            "codex": [],
+            "antigravity": []
+          },
+          "mask": "000"
+        }
+      ]
+    },
+    {
+      "name": "unknown nao representa trabalho",
+      "steps": [
+        {
+          "states": {
+            "claude": [
+              "unknown"
+            ],
+            "codex": [
+              "idle"
+            ],
+            "antigravity": [
+              "unknown"
+            ]
+          },
+          "mask": "000"
+        }
+      ]
+    }
+  ]
+}

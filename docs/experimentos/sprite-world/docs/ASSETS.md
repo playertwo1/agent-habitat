@@ -1,0 +1,5 @@
+# Pipeline de assets
+Criar cinco objetos: casa, cerejeira, mesa, computador e mascote. Gerar vistas superior, lateral, frontal e traseira ortográficas alinhadas, mesma escala, paleta e fundo transparente. Validar dimensões, pivôs, silhuetas e consistência antes da conversão. Conferir convenção de vistas e CLI no upstream.
+Estilo: cozy 16-bit, creme #F1CFA2, madeira #56352C, telhado #456487, musgo #71883E, cerejeira #E68BA7. Sem suavização ou perspectiva nas entradas. Começar com 16–32 camadas e comparar qualidade.
+Casa modular: base, paredes, telhado, porta, janelas e máscaras emissivas. Móveis e vegetação independentes. Mascote: idle, working, waiting, done, error; testar pilhas por pose antes de animação articulada.
+Manifesto proposto: id, version, source_views, layer_count, layer_dimensions, axis_order, pivot, palette, emissive_mask, animation_frames, provenance, license. Validar transparência, limites, arquivos ausentes e renderizações em 0/90/180/270 graus. Cavidades ocultas exigem correção manual ou geração procedural de camadas. Não confundir reconstrução por silhuetas com geometria 3D exata.
