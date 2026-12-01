@@ -1,7 +1,7 @@
 "use strict";
 
 // P1.4: objetos do jardim (posições fixas no manifesto) e luz dia/noite pelo relógio do Windows.
-const GARDEN_ITEMS = Object.freeze(["bench", "campfire", "kitten", "mailbox"]);
+const GARDEN_ITEMS = Object.freeze(["bench", "campfire", "kitten", "mailbox", "lantern", "planter"]);
 const LIGHT_MODES = Object.freeze(["auto", "day", "night"]);
 const NIGHT_FROM_HOUR = 19; // 19:00 até 05:59 é noite
 const NIGHT_UNTIL_HOUR = 6;

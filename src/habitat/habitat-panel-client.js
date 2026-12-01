@@ -183,6 +183,7 @@
     if (!state) return;
     currentState = state;
     renderHistory(state.history);
+    renderDailyBoard(state);
 
     // Scale
     bodyEl.setAttribute("data-scale", String(state.scale || 1));
@@ -215,6 +216,29 @@
     }
 
     // Tema (P2.1): o cartão só aparece quando há mais de um tema instalado
+    const residentBox = document.getElementById("resident-options");
+    if (residentBox && state.residentOptions?.length) {
+      if (!residentBox.childElementCount) {
+        for (const [provider, label] of [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"]]) {
+          const row = document.createElement("label");
+          row.className = "toggle-row";
+          const select = document.createElement("select");
+          select.dataset.provider = provider;
+          select.add(new Option("Padrão", ""));
+          for (const option of state.residentOptions) select.add(new Option(option.label, option.id));
+          select.addEventListener("change", async () => {
+            const next = await bridge.updatePref("resident", { provider, character: select.value });
+            if (next) render(next);
+          });
+          row.append(label, select);
+          residentBox.append(row);
+        }
+      }
+      for (const select of residentBox.querySelectorAll("select")) {
+        select.value = prefs.residents?.[select.dataset.provider] || "";
+      }
+    }
+
     const themeCard = document.getElementById("theme-card");
     const themeBox = document.getElementById("theme-options");
     const themes = Array.isArray(state.themes) ? state.themes : [];
@@ -313,6 +337,31 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
     "falha-ao-abrir": "Não foi possível abrir o terminal.",
     "desconhecida": "Sessão não encontrada no histórico."
   };
+
+  function renderDailyBoard(state) {
+    const board = document.getElementById("daily-board");
+    if (!board) return;
+    const residents = state.residents || [];
+    const active = residents.filter(resident => resident.state === "busy");
+    const attention = residents.filter(resident => ["waiting_input", "needs_approval"].includes(resident.state));
+    const completed = state.completedToday || [];
+    const names = rows => rows.map(row => row.name).join(", ");
+    const items = [
+      ["Trabalhando", names(active) || "Nenhum morador"],
+      ["Aguardando você", attention.map(row => row.name + (row.state === "needs_approval" ? " (permissão)" : " (resposta)")).join(", ") || "Nada pendente"],
+      ["Concluído hoje", completed.map(row =>
+        (HISTORY_PROVIDER_NAMES[row.provider] || row.provider) + " · " + row.project
+      ).join(" / ") || "Nenhuma conclusão registrada"],
+    ];
+    board.replaceChildren(...items.map(([label, value]) => {
+      const line = document.createElement("p");
+      const title = document.createElement("strong");
+      title.textContent = label + ": ";
+      line.className = "metrics-note";
+      line.append(title, value);
+      return line;
+    }));
+  }
 
   function renderHistory(rows) {
     if (!historyList) return;
