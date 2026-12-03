@@ -97,10 +97,19 @@ const DEFAULT_PROFILE = { kind: "default", configDir: null };
 
 // Por que uma linha não pode ser retomada (null = pode). O Codex não tem sonda de transcrição: o próprio `codex resume` avisa se faltar.
 function profileForRow(row, deps) {
-  if (row.provider !== "claude") return DEFAULT_PROFILE;
-  if (typeof deps.resolveClaudeProfile === "function") {
-    const resolved = deps.resolveClaudeProfile(row.sourceId || null);
-    if (resolved) return resolved;
+  if (row.provider === "claude") {
+    if (typeof deps.resolveClaudeProfile === "function") {
+      const resolved = deps.resolveClaudeProfile(row.sourceId || null);
+      if (resolved) return resolved;
+    }
+    return DEFAULT_PROFILE;
+  }
+  if (row.provider === "codex") {
+    if (typeof deps.resolveCodexProfile === "function") {
+      const resolved = deps.resolveCodexProfile(row.sourceId || null);
+      if (resolved) return resolved;
+    }
+    return { kind: "default", codexHome: null };
   }
   return DEFAULT_PROFILE;
 }
@@ -139,7 +148,7 @@ async function resumeHistorySession(store, { provider, sessionId, sourceId }, de
   if (reason) return { ok: false, reason };
   const profile = profileForRow(row, deps);
   const res = row.provider === "codex"
-    ? await deps.launch("codex-resume", row.cwd, row.sessionId)
+    ? (row.sourceId ? await deps.launch("codex-resume", row.cwd, row.sessionId, profile) : await deps.launch("codex-resume", row.cwd, row.sessionId))
     : (row.sourceId ? await deps.launch("resume", row.cwd, row.sessionId, profile) : await deps.launch("resume", row.cwd, row.sessionId));
   return res && res.ok === true ? { ok: true } : { ok: false, reason: "falha-ao-abrir" };
 }

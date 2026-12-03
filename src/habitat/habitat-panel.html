@@ -141,6 +141,21 @@
 
         <div class="settings-card">
           <div class="section-header-inline">
+            <h3>Perfis locais do Codex (CLI)</h3>
+          </div>
+          <p class="hint">Registre pastas separadas <code>CODEX_HOME</code> com apelidos locais. Nenhuma credencial é lida, caminhos completos não aparecem no resumo e apenas o Codex CLI está habilitado.</p>
+          <div id="codex-sources-list" class="diagnostics-grid"></div>
+          <div class="claude-source-form">
+            <input type="text" id="codex-source-dir" placeholder="Pasta CODEX_HOME do perfil" aria-label="Pasta CODEX_HOME do Codex">
+            <button type="button" class="action-btn" id="btn-pick-codex-dir">Escolher pasta</button>
+            <input type="text" id="codex-source-label" maxlength="24" placeholder="Apelido (ex.: Codex B)" aria-label="Apelido do perfil Codex">
+            <button type="button" class="action-btn primary" id="btn-add-codex-source">Visualizar e adicionar</button>
+          </div>
+          <div id="codex-source-preview" class="claude-source-preview" hidden></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="section-header-inline">
             <h3>Diagnóstico das 6 Superfícies Windows</h3>
             <button class="action-btn" id="btn-refresh-diag">Verificar superfícies</button>
           </div>

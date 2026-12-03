@@ -30,15 +30,16 @@ function createHabitatRuntime(options = {}) {
   function recordSourceObservation(normalized, nowMs) {
     if (!normalized || !normalized.provider) return;
     const prov = normalized.provider;
-    const isUnidentified = prov === "claude" && (
+    const supportsMultiSource = prov === "claude" || prov === "codex";
+    const isUnidentified = supportsMultiSource && (
       normalized.sourceKind === "unidentified"
-      || normalized.sourceId === "claude:unidentified"
+      || normalized.sourceId === `${prov}:unidentified`
       || !normalized.sourceId
       || normalized.sessionIdMissing === true
     );
     if (isUnidentified) {
       unidentifiedEventsByProvider.set(prov, (unidentifiedEventsByProvider.get(prov) || 0) + 1);
-      if (!normalized.sourceId || normalized.sourceId === "claude:unidentified") return;
+      if (!normalized.sourceId || normalized.sourceId === `${prov}:unidentified`) return;
     }
     if (normalized.sourceId && normalized.sourceKind !== "unidentified") {
       let map = observedSourcesByProvider.get(prov);
