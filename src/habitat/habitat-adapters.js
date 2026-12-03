@@ -4,6 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { execFileSync } = require("child_process");
+const { classifyAntigravityStop } = require("../../hooks/antigravity-stop");
 
 function detectWindowsMvpSurfaces(options = {}) {
   const fileSystem = options.fs || fs;
@@ -240,7 +241,14 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
   const sourceId = firstId(payload.sourceId, payload.source_id);
   const sourceKindRaw = typeof payload.sourceKind === "string" ? payload.sourceKind.trim().toLowerCase() : "";
   const sourceKind = ["default", "custom", "unidentified"].includes(sourceKindRaw) ? sourceKindRaw : null;
-  const event = payload.event || payload.eventName || "UnknownEvent";
+  let event = payload.event || payload.eventName || "UnknownEvent";
+  // Antigravity: o `Stop` só vira "concluído" com sucesso confirmado (terminationReason + fullyIdle).
+  // Sem os campos estruturados, o resultado é inconclusivo e nada é celebrado.
+  let stopOutcome = null;
+  if (provider === "antigravity" && event === "Stop") {
+    stopOutcome = classifyAntigravityStop(payload.stop);
+    event = stopOutcome;
+  }
   const entrypoint = payload.entrypoint || "";
   const originator = payload.originator || "";
   const normOriginator = originator.toLowerCase();
@@ -252,7 +260,8 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     } else if (["codex desktop", "codex_work_desktop", "orca_desktop"].includes(normOriginator)) {
       surface = "codex-desktop";
     } else if (provider === "antigravity") {
-      surface = "antigravity-ide";
+      // Sem origem declarada não se presume IDE: o hook não distingue App, IDE e CLI.
+      surface = "antigravity";
     } else {
       surface = `${provider}-cli`;
     }
@@ -270,6 +279,7 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     "ElicitationResult",
     "PermissionRequest",
     "PreInvocation",
+    "StopPending",
   ];
 
   const waitingEvents = ["Elicitation"];
@@ -324,6 +334,7 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     ...(sessionIdMissing ? { sessionIdMissing: true } : {}),
     ...(sourceId ? { sourceId } : {}),
     ...(sourceKind ? { sourceKind } : {}),
+    ...(stopOutcome ? { stopOutcome } : {}),
     event,
     state,
     errorNeedsAction,

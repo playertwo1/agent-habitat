@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld("habitatPanel", {
   addCodexSource: (payload) => ipcRenderer.invoke("habitat:add-codex-source", payload),
   removeCodexSource: (payload) => ipcRenderer.invoke("habitat:remove-codex-source", payload),
   renameCodexSource: (payload) => ipcRenderer.invoke("habitat:rename-codex-source", payload),
+  previewAntigravitySources: () => ipcRenderer.invoke("habitat:preview-antigravity-sources"),
+  pickAntigravitySourceDir: () => ipcRenderer.invoke("habitat:pick-antigravity-source-dir"),
+  addAntigravitySource: (payload) => ipcRenderer.invoke("habitat:add-antigravity-source", payload),
+  removeAntigravitySource: (payload) => ipcRenderer.invoke("habitat:remove-antigravity-source", payload),
+  renameAntigravitySource: (payload) => ipcRenderer.invoke("habitat:rename-antigravity-source", payload),
   requestHookSync: (options) => ipcRenderer.invoke("habitat:request-hook-sync", options),
   uninstallHooks: () => ipcRenderer.invoke("habitat:uninstall-hooks"),
   close: () => ipcRenderer.invoke("habitat:close")

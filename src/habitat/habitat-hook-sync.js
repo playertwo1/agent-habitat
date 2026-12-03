@@ -8,6 +8,8 @@ const { normalizeClaudeConfigDir, claudeConfigDirKey } = require("../../hooks/cl
 const { resolveCanonicalClaudeConfigDir, computeClaudeSourceId } = require("../../hooks/claude-source-id");
 const { normalizeCodexHomeDir, codexHomeDirKey } = require("../../hooks/codex-config-dirs");
 const { resolveCanonicalCodexHomeDir, computeCodexSourceId } = require("../../hooks/codex-source-id");
+const { normalizeAntigravityHomeDir, antigravityHomeDirKey, ANTIGRAVITY_HOOKS_SUBDIR, ANTIGRAVITY_HOOKS_FILE } = require("../../hooks/antigravity-config-dirs");
+const { resolveCanonicalAntigravityHomeDir, computeAntigravitySourceId } = require("../../hooks/antigravity-source-id");
 const { checkCodexHooksFeature, checkCodexHookTrustText } = require("../doctor-detectors/codex-features-check");
 
 const AGENT_HABITAT_HOOK_MARKER = "agent-habitat-hook.js";
@@ -128,14 +130,21 @@ function normalizeTargetFilePath(rawPath, spec, options = {}) {
   const platform = options.platform || process.platform;
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   if (!pathApi.isAbsolute(trimmed)) return null;
-  const dir = pathApi.dirname(trimmed);
+  let dir = pathApi.dirname(trimmed);
   const base = pathApi.basename(trimmed);
   if (!base) return null;
+  // Antigravity: o destino é <raiz>/config/hooks.json; a identidade da origem é a raiz, não a pasta config.
+  const subdir = spec.targetSubdir || "";
+  if (subdir) {
+    if (pathApi.basename(dir).toLowerCase() !== subdir) return null;
+    dir = pathApi.dirname(dir);
+  }
   const canonicalDir = spec.resolveCanonicalDir(dir, options) || spec.normalizeDir(dir, options);
   if (!canonicalDir) return null;
-  const canonicalPath = pathApi.join(canonicalDir, base);
+  const canonicalPath = subdir ? pathApi.join(canonicalDir, subdir, base) : pathApi.join(canonicalDir, base);
   const dirKey = spec.dirKey(canonicalDir, options) || canonicalDir;
-  const key = platform === "win32" || platform === "darwin" ? `${dirKey}/${base.toLowerCase()}` : `${dirKey}/${base}`;
+  const relKey = subdir ? `${subdir}/${base}` : base;
+  const key = platform === "win32" || platform === "darwin" ? `${dirKey}/${relKey.toLowerCase()}` : `${dirKey}/${relKey}`;
   const sourceId = spec.computeSourceId(canonicalDir, { ...options, resolveRealpath: false });
   return { filePath: canonicalPath, canonicalDir, key, sourceId };
 }
@@ -190,6 +199,16 @@ const CODEX_TARGET_SPEC = {
   dirKey: codexHomeDirKey,
   resolveCanonicalDir: resolveCanonicalCodexHomeDir,
   computeSourceId: computeCodexSourceId,
+};
+
+const ANTIGRAVITY_TARGET_SPEC = {
+  provider: "antigravity",
+  events: ANTIGRAVITY_EVENTS,
+  targetSubdir: ANTIGRAVITY_HOOKS_SUBDIR,
+  normalizeDir: normalizeAntigravityHomeDir,
+  dirKey: antigravityHomeDirKey,
+  resolveCanonicalDir: resolveCanonicalAntigravityHomeDir,
+  computeSourceId: computeAntigravitySourceId,
 };
 
 function resolveClaudeTargetList(options = {}) {
@@ -252,6 +271,48 @@ function resolveCodexTargetList(options = {}) {
   return resolveProviderTargetList(rawEntries, CODEX_TARGET_SPEC, options);
 }
 
+// Antigravity: <GEMINI_HOME>/config/hooks.json por perfil (padrão ~/.gemini). Um caminho antigo único
+// (antigravityHooksPath, usado em testes) continua valendo sem normalização nem identidade de origem.
+function resolveAntigravityTargetList(options = {}) {
+  const platform = options.platform || process.platform;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  let rawEntries = null;
+
+  if (Array.isArray(options.antigravityHooksPaths) && options.antigravityHooksPaths.length > 0) {
+    rawEntries = options.antigravityHooksPaths.map((item) =>
+      typeof item === "string" ? { filePath: item } : item
+    );
+  } else if (Array.isArray(options.antigravityHomes) && options.antigravityHomes.length > 0) {
+    rawEntries = options.antigravityHomes.map((item) => {
+      if (typeof item === "string") {
+        const dir = normalizeAntigravityHomeDir(item, options);
+        return { filePath: dir ? pathApi.join(dir, ANTIGRAVITY_HOOKS_SUBDIR, ANTIGRAVITY_HOOKS_FILE) : item };
+      }
+      const dir = item && typeof item.dir === "string" ? normalizeAntigravityHomeDir(item.dir, options) : null;
+      return {
+        filePath: dir ? pathApi.join(dir, ANTIGRAVITY_HOOKS_SUBDIR, ANTIGRAVITY_HOOKS_FILE) : (item && item.dir),
+        label: item && item.label,
+        sourceId: item && item.id,
+        createMissing: item && item.createMissing,
+      };
+    });
+  } else if (typeof options.antigravityHooksPath === "string" && options.antigravityHooksPath) {
+    return [{
+      provider: "antigravity",
+      filePath: options.antigravityHooksPath,
+      events: ANTIGRAVITY_EVENTS,
+      invalidPath: false,
+      sourceId: null,
+      label: "",
+      primary: true,
+    }];
+  } else {
+    rawEntries = [{ filePath: defaultAntigravityHooksPath(), primary: true }];
+  }
+
+  return resolveProviderTargetList(rawEntries, ANTIGRAVITY_TARGET_SPEC, options);
+}
+
 function commandMatchesExpected(entry, expectedCommand, expectedCommandWindows = null) {
   if (!entry) return false;
   const expectedNorm = expectedCommand.replace(/\\/g, "/");
@@ -305,7 +366,7 @@ function planHabitatHookSync(options = {}) {
 
   const claudeTargets = resolveClaudeTargetList(options);
   const codexTargets = resolveCodexTargetList(options);
-  const antigravityPath = options.antigravityHooksPath || defaultAntigravityHooksPath();
+  const antigravityTargets = resolveAntigravityTargetList(options);
 
   function planForFile(filePath, events, providerName, meta = {}) {
     if (meta.invalidPath) {
@@ -419,14 +480,15 @@ function planHabitatHookSync(options = {}) {
   const claudePlan = claudePlans[0];
   const codexPlans = codexTargets.map((t) => planForFile(t.filePath, CODEX_EVENTS, "codex", t));
   const codexPlan = codexPlans[0];
-  const antigravityPlan = planForFile(antigravityPath, ANTIGRAVITY_EVENTS, "antigravity");
+  const antigravityPlans = antigravityTargets.map((t) => planForFile(t.filePath, ANTIGRAVITY_EVENTS, "antigravity", t));
+  const antigravityPlan = antigravityPlans[0];
 
   const claudeAdditions = claudePlans.reduce((sum, p) => sum + p.missingEvents.length, 0);
   const codexAdditions = codexPlans.reduce((sum, p) => sum + p.missingEvents.length, 0);
   const totalAdditions =
     claudeAdditions +
     codexAdditions +
-    antigravityPlan.missingEvents.length;
+    antigravityPlans.reduce((sum, p) => sum + p.missingEvents.length, 0);
 
   return {
     targets: {
@@ -436,6 +498,7 @@ function planHabitatHookSync(options = {}) {
     },
     claudeTargets: claudePlans,
     codexTargets: codexPlans,
+    antigravityTargets: antigravityPlans,
     totalAdditions,
   };
 }
@@ -516,7 +579,7 @@ function installHabitatHooks(options = {}) {
   const paths = [
     ...resolveClaudeTargetList(options),
     ...resolveCodexTargetList(options),
-    { provider: "antigravity", filePath: options.antigravityHooksPath || defaultAntigravityHooksPath(), events: ANTIGRAVITY_EVENTS },
+    ...resolveAntigravityTargetList(options),
   ].filter((t) => !providerFilter || providerFilter.has(t.provider));
 
   let installedCount = 0;
@@ -526,9 +589,11 @@ function installHabitatHooks(options = {}) {
   const warnings = [];
   const claudeResults = [];
   const codexResults = [];
+  const antigravityResults = [];
   const pushProviderResult = (provider, entry) => {
     if (provider === "claude") claudeResults.push(entry);
     else if (provider === "codex") codexResults.push(entry);
+    else if (provider === "antigravity") antigravityResults.push(entry);
   };
 
   for (const target of paths) {
@@ -626,7 +691,7 @@ function installHabitatHooks(options = {}) {
     });
   }
 
-  return { ok: errors.length === 0, installedCount, skippedInvalid, backupsCreated, errors, warnings, claudeResults, codexResults };
+  return { ok: errors.length === 0, installedCount, skippedInvalid, backupsCreated, errors, warnings, claudeResults, codexResults, antigravityResults };
 }
 
 const repairHabitatHooks = installHabitatHooks;
@@ -636,7 +701,7 @@ function uninstallHabitatHooks(options = {}) {
   const paths = [
     ...resolveClaudeTargetList(options),
     ...resolveCodexTargetList(options),
-    { provider: "antigravity", filePath: options.antigravityHooksPath || defaultAntigravityHooksPath(), events: ANTIGRAVITY_EVENTS },
+    ...resolveAntigravityTargetList(options),
   ].filter((t) => !providerFilter || providerFilter.has(t.provider));
 
   let uninstalledCount = 0;
@@ -645,9 +710,11 @@ function uninstallHabitatHooks(options = {}) {
   const errors = [];
   const claudeResults = [];
   const codexResults = [];
+  const antigravityResults = [];
   const pushProviderResult = (provider, entry) => {
     if (provider === "claude") claudeResults.push(entry);
     else if (provider === "codex") codexResults.push(entry);
+    else if (provider === "antigravity") antigravityResults.push(entry);
   };
 
   for (const target of paths) {
@@ -752,7 +819,7 @@ function uninstallHabitatHooks(options = {}) {
     pushProviderResult(target.provider, { sourceId: target.sourceId || null, path: target.filePath, status: changed ? "uninstalled" : "unchanged" });
   }
 
-  return { ok: errors.length === 0, uninstalledCount, skippedInvalid, backupsCreated, errors, claudeResults, codexResults };
+  return { ok: errors.length === 0, uninstalledCount, skippedInvalid, backupsCreated, errors, claudeResults, codexResults, antigravityResults };
 }
 
 module.exports = {
@@ -770,6 +837,7 @@ module.exports = {
   hasAgentHabitatMarker,
   resolveClaudeTargetList,
   resolveCodexTargetList,
+  resolveAntigravityTargetList,
   inspectCodexConfigCompliance,
   planHabitatHookSync,
   installHabitatHooks,

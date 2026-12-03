@@ -30,7 +30,7 @@ function createHabitatRuntime(options = {}) {
   function recordSourceObservation(normalized, nowMs) {
     if (!normalized || !normalized.provider) return;
     const prov = normalized.provider;
-    const supportsMultiSource = prov === "claude" || prov === "codex";
+    const supportsMultiSource = prov === "claude" || prov === "codex" || prov === "antigravity";
     const isUnidentified = supportsMultiSource && (
       normalized.sourceKind === "unidentified"
       || normalized.sourceId === `${prov}:unidentified`

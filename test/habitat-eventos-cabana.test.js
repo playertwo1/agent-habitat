@@ -468,8 +468,13 @@ test("Antigravity: PostInvocation não é conclusão (nem dispara done, nem reco
   w.send("antigravity", "PostInvocation", { sessionId: "agy-a" });
   assert.equal(w.count("antigravity", "done"), 0);
 
+  // Um Stop sem os campos estruturados (terminationReason/fullyIdle) é inconclusivo: não comemora.
   w.send("antigravity", "Stop", { sessionId: "agy-a" });
-  assert.equal(w.count("antigravity", "done"), 1, "só o Stop conclui");
+  assert.equal(w.count("antigravity", "done"), 0, "Stop sem resultado confirmado não conclui");
+
+  w.send("antigravity", "PreInvocation", { sessionId: "agy-a" });
+  w.send("antigravity", "Stop", { sessionId: "agy-a", stop: { terminationReason: "NO_TOOL_CALL", fullyIdle: true } });
+  assert.equal(w.count("antigravity", "done"), 1, "só o Stop com sucesso confirmado conclui");
 });
 
 test("Antigravity: PostInvocation sozinho (com qualquer estado) nunca conclui nem tira o mascote", () => {

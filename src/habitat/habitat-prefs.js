@@ -10,6 +10,7 @@ const { normalizeQuestionCardStyle } = require("./habitat-cards");
 const { normalizeResidents } = require("./habitat-residents");
 const { normalizeClaudeConfigDirEntries } = require("../../hooks/claude-config-dirs");
 const { normalizeCodexHomeEntries } = require("../../hooks/codex-config-dirs");
+const { normalizeAntigravityHomeEntries } = require("../../hooks/antigravity-config-dirs");
 
 const HABITAT_ALLOWED_SCALES = Object.freeze([0.5, 1, 1.5, 2]);
 
@@ -33,6 +34,7 @@ const DEFAULT_HABITAT_PREFS = Object.freeze({
   residents: Object.freeze({}),
   claudeSources: Object.freeze([]),
   codexSources: Object.freeze([]),
+  antigravitySources: Object.freeze([]),
 });
 
 function normalizeHabitatPrefs(input) {
@@ -86,6 +88,7 @@ function normalizeHabitatPrefs(input) {
   prefs.residents = normalizeResidents(input.residents);
   prefs.claudeSources = normalizeClaudeConfigDirEntries(input.claudeSources);
   prefs.codexSources = normalizeCodexHomeEntries(input.codexSources);
+  prefs.antigravitySources = normalizeAntigravityHomeEntries(input.antigravitySources);
   prefs.questionCardStyle = normalizeQuestionCardStyle(input.questionCardStyle);
 
   // windowPosition

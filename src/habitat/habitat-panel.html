@@ -156,6 +156,21 @@
 
         <div class="settings-card">
           <div class="section-header-inline">
+            <h3>Perfis locais do Antigravity (ACP do T3)</h3>
+          </div>
+          <p class="hint">Registre a raiz do perfil (a pasta usada em <code>--gemini-dir</code> pelo T3, com <code>config/hooks.json</code>) e um apelido local. Nenhuma credencial é lida e caminhos completos não aparecem no resumo. O CLI nativo ignora <code>GEMINI_HOME</code>; App e IDE estão desabilitados por falta de prova de entrega por origem.</p>
+          <div id="antigravity-sources-list" class="diagnostics-grid"></div>
+          <div class="claude-source-form">
+            <input type="text" id="antigravity-source-dir" placeholder="Raiz do perfil (config/hooks.json)" aria-label="Raiz do perfil do Antigravity">
+            <button type="button" class="action-btn" id="btn-pick-antigravity-dir">Escolher pasta</button>
+            <input type="text" id="antigravity-source-label" maxlength="24" placeholder="Apelido (ex.: T3 A)" aria-label="Apelido do perfil Antigravity">
+            <button type="button" class="action-btn primary" id="btn-add-antigravity-source">Visualizar e adicionar</button>
+          </div>
+          <div id="antigravity-source-preview" class="claude-source-preview" hidden></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="section-header-inline">
             <h3>Diagnóstico das 6 Superfícies Windows</h3>
             <button class="action-btn" id="btn-refresh-diag">Verificar superfícies</button>
           </div>
