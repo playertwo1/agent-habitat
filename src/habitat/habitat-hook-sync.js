@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { writeJsonAtomic } = require("../../hooks/json-utils");
+const { normalizeClaudeConfigDir, claudeConfigDirKey } = require("../../hooks/claude-config-dirs");
+const { resolveCanonicalClaudeConfigDir, computeClaudeSourceId } = require("../../hooks/claude-source-id");
 
 const AGENT_HABITAT_HOOK_MARKER = "agent-habitat-hook.js";
 const ANTIGRAVITY_GROUP_ID = "agent-habitat";
@@ -101,15 +103,123 @@ function stripHabitatEntries(list) {
   }
   return out;
 }
+function normalizeTargetFilePath(rawPath, options = {}) {
+  if (typeof rawPath !== "string") return null;
+  const trimmed = rawPath.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || trimmed.length > 1024 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  const platform = options.platform || process.platform;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  if (!pathApi.isAbsolute(trimmed)) return null;
+  const dir = pathApi.dirname(trimmed);
+  const base = pathApi.basename(trimmed);
+  if (!base) return null;
+  const canonicalDir = resolveCanonicalClaudeConfigDir(dir, options) || normalizeClaudeConfigDir(dir, options);
+  if (!canonicalDir) return null;
+  const canonicalPath = pathApi.join(canonicalDir, base);
+  const dirKey = claudeConfigDirKey(canonicalDir, options) || canonicalDir;
+  const key = platform === "win32" || platform === "darwin" ? `${dirKey}/${base.toLowerCase()}` : `${dirKey}/${base}`;
+  const sourceId = computeClaudeSourceId(canonicalDir, { ...options, resolveRealpath: false });
+  return { filePath: canonicalPath, canonicalDir, key, sourceId };
+}
+
+function resolveClaudeTargetList(options = {}) {
+  const platform = options.platform || process.platform;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  let rawEntries = null;
+
+  if (Array.isArray(options.claudeSettingsPaths) && options.claudeSettingsPaths.length > 0) {
+    rawEntries = options.claudeSettingsPaths.map((item) =>
+      typeof item === "string" ? { filePath: item } : item
+    );
+  } else if (Array.isArray(options.claudeConfigDirs) && options.claudeConfigDirs.length > 0) {
+    rawEntries = options.claudeConfigDirs.map((item) => {
+      if (typeof item === "string") {
+        const dir = normalizeClaudeConfigDir(item, options);
+        return { filePath: dir ? pathApi.join(dir, "settings.json") : item };
+      }
+      const dir = item && typeof item.dir === "string" ? normalizeClaudeConfigDir(item.dir, options) : null;
+      return {
+        filePath: dir ? pathApi.join(dir, "settings.json") : (item && item.dir),
+        label: item && item.label,
+        sourceId: item && item.id,
+        createMissing: item && item.createMissing,
+      };
+    });
+  } else {
+    rawEntries = [{ filePath: options.claudeSettingsPath || defaultClaudeSettingsPath(), primary: true }];
+  }
+
+  const out = [];
+  const seenKeys = new Set();
+  for (const entry of rawEntries) {
+    const rawFile = entry && (entry.filePath || entry.path || entry.settingsPath);
+    const resolved = normalizeTargetFilePath(rawFile, options);
+    if (!resolved) {
+      out.push({
+        provider: "claude",
+        filePath: typeof rawFile === "string" ? rawFile : "",
+        events: CLAUDE_EVENTS,
+        invalidPath: true,
+        sourceId: (entry && entry.sourceId) || null,
+        label: (entry && entry.label) || "",
+        primary: Boolean(entry && entry.primary),
+      });
+      continue;
+    }
+    if (seenKeys.has(resolved.key)) continue;
+    seenKeys.add(resolved.key);
+    out.push({
+      provider: "claude",
+      filePath: resolved.filePath,
+      events: CLAUDE_EVENTS,
+      invalidPath: false,
+      sourceId: (entry && entry.sourceId) || resolved.sourceId,
+      label: (entry && entry.label) || "",
+      primary: Boolean(entry && entry.primary),
+      createMissing: Boolean(entry && entry.createMissing),
+    });
+  }
+  return out;
+}
+
+function commandMatchesExpected(entry, expectedCommand) {
+  if (!entry) return false;
+  const expectedNorm = expectedCommand.replace(/\\/g, "/");
+  const check = (cmd) => typeof cmd === "string" && cmd.replace(/\\/g, "/") === expectedNorm;
+  if (typeof entry === "string") return check(entry);
+  if (Array.isArray(entry)) return entry.some((item) => commandMatchesExpected(item, expectedCommand));
+  if (typeof entry === "object" && entry !== null) {
+    if (check(entry.command)) return true;
+    if (Array.isArray(entry.hooks)) return entry.hooks.some((h) => commandMatchesExpected(h, expectedCommand));
+  }
+  return false;
+}
+
 function planHabitatHookSync(options = {}) {
   const nodeBin = options.nodeBin || "node";
   const hookScriptPath = options.hookScriptPath || DEFAULT_HOOK_SCRIPT_PATH;
 
-  const claudePath = options.claudeSettingsPath || defaultClaudeSettingsPath();
+  const claudeTargets = resolveClaudeTargetList(options);
   const codexPath = options.codexHooksPath || defaultCodexHooksPath();
   const antigravityPath = options.antigravityHooksPath || defaultAntigravityHooksPath();
 
-  function planForFile(filePath, events, providerName) {
+  function planForFile(filePath, events, providerName, meta = {}) {
+    if (meta.invalidPath) {
+      return {
+        path: filePath,
+        sourceId: meta.sourceId || null,
+        label: meta.label || "",
+        exists: false,
+        invalidJson: false,
+        invalidPath: true,
+        missingEvents: [...events],
+        outdated: false,
+        hasMarker: false,
+        foreignHooksPreserved: 0,
+      };
+    }
+
     let existingData = {};
     let fileExists = false;
     let invalidJson = false;
@@ -127,6 +237,7 @@ function planHabitatHookSync(options = {}) {
 
     const missingEvents = [];
     let hasMarkerAnywhere = false;
+    let hasOutdatedCommand = false;
     let foreignHooksPreserved = 0;
 
     if (!invalidJson) {
@@ -156,6 +267,10 @@ function planHabitatHookSync(options = {}) {
           const currentEntry = hooksObj[ev];
           if (hasAgentHabitatMarker(currentEntry)) {
             hasMarkerAnywhere = true;
+            const expectedCmd = buildHabitatHookCommand({ nodeBin, hookScriptPath, provider: providerName, eventName: ev });
+            if (!commandMatchesExpected(currentEntry, expectedCmd)) {
+              hasOutdatedCommand = true;
+            }
           } else {
             missingEvents.push(ev);
           }
@@ -178,22 +293,27 @@ function planHabitatHookSync(options = {}) {
 
     return {
       path: filePath,
+      ...(meta.sourceId ? { sourceId: meta.sourceId } : {}),
+      ...(meta.label ? { label: meta.label } : {}),
       exists: fileExists,
       invalidJson,
       missingEvents,
+      outdated: Boolean(hasMarkerAnywhere && (hasOutdatedCommand || missingEvents.length > 0)),
       hasMarker: hasMarkerAnywhere,
       foreignHooksPreserved,
     };
   }
 
-  const claudePlan = planForFile(claudePath, CLAUDE_EVENTS, "claude");
+  const claudePlans = claudeTargets.map((t) => planForFile(t.filePath, CLAUDE_EVENTS, "claude", t));
+  const claudePlan = claudePlans[0];
   const codexPlan = planForFile(codexPath, CODEX_EVENTS, "codex");
   const antigravityPlan = planForFile(antigravityPath, ANTIGRAVITY_EVENTS, "antigravity");
 
+  const claudeAdditions = claudePlans.reduce((sum, p) => sum + p.missingEvents.length, 0);
   const totalAdditions =
-    (claudePlan.invalidJson ? claudePlan.missingEvents.length : (claudePlan.missingEvents.length > 0 ? claudePlan.missingEvents.length : 0)) +
-    (codexPlan.invalidJson ? codexPlan.missingEvents.length : (codexPlan.missingEvents.length > 0 ? codexPlan.missingEvents.length : 0)) +
-    (antigravityPlan.invalidJson ? antigravityPlan.missingEvents.length : (antigravityPlan.missingEvents.length > 0 ? antigravityPlan.missingEvents.length : 0));
+    claudeAdditions +
+    codexPlan.missingEvents.length +
+    antigravityPlan.missingEvents.length;
 
   return {
     targets: {
@@ -201,6 +321,7 @@ function planHabitatHookSync(options = {}) {
       codex: codexPlan,
       antigravity: antigravityPlan,
     },
+    claudeTargets: claudePlans,
     totalAdditions,
   };
 }
@@ -271,23 +392,37 @@ function installHabitatHooks(options = {}) {
 
   const nodeBin = options.nodeBin || "node";
   const hookScriptPath = options.hookScriptPath || DEFAULT_HOOK_SCRIPT_PATH;
+  const providerFilter = Array.isArray(options.providers) ? new Set(options.providers) : null;
 
   const paths = [
-    { provider: "claude", filePath: options.claudeSettingsPath || defaultClaudeSettingsPath(), events: CLAUDE_EVENTS },
+    ...resolveClaudeTargetList(options),
     { provider: "codex", filePath: options.codexHooksPath || defaultCodexHooksPath(), events: CODEX_EVENTS },
     { provider: "antigravity", filePath: options.antigravityHooksPath || defaultAntigravityHooksPath(), events: ANTIGRAVITY_EVENTS },
-  ];
+  ].filter((t) => !providerFilter || providerFilter.has(t.provider));
 
   let installedCount = 0;
   let skippedInvalid = 0;
   let backupsCreated = 0;
   const errors = [];
+  const claudeResults = [];
 
   for (const target of paths) {
+    if (target.invalidPath) {
+      skippedInvalid++;
+      const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-path", message: "Caminho inválido" };
+      errors.push(errEntry);
+      if (target.provider === "claude") claudeResults.push({ ...errEntry, status: "error" });
+      continue;
+    }
+
     const dir = path.dirname(target.filePath);
     const fileExists = fs.existsSync(target.filePath);
+    const allowCreateMissing = options.createMissing === true || target.createMissing === true;
 
-    if (!fileExists && options.createMissing !== true && !fs.existsSync(dir)) {
+    if (!fileExists && !allowCreateMissing && !fs.existsSync(dir)) {
+      if (target.provider === "claude") {
+        claudeResults.push({ sourceId: target.sourceId || null, path: target.filePath, status: "skipped-missing-dir" });
+      }
       continue;
     }
 
@@ -299,9 +434,19 @@ function installHabitatHooks(options = {}) {
         existingData = JSON.parse(rawContent);
       } catch (err) {
         skippedInvalid++;
-        errors.push({ provider: target.provider, error: "invalid-json", message: err.message });
+        const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-json", message: err.message };
+        errors.push(errEntry);
+        if (target.provider === "claude") claudeResults.push({ ...errEntry, path: target.filePath, status: "error" });
         continue;
       }
+    }
+
+    if (!existingData || typeof existingData !== "object" || Array.isArray(existingData)) {
+      skippedInvalid++;
+      const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-json", message: "JSON root must be an object" };
+      errors.push(errEntry);
+      if (target.provider === "claude") claudeResults.push({ ...errEntry, path: target.filePath, status: "error" });
+      continue;
     }
 
     const mutated = mutateHooksData(JSON.parse(JSON.stringify(existingData)), target.events, target.provider, { nodeBin, hookScriptPath });
@@ -310,6 +455,9 @@ function installHabitatHooks(options = {}) {
 
     if (fileExists && currentSerialized === newSerialized) {
       // Idempotent: no real change, do not rewrite or create .bak
+      if (target.provider === "claude") {
+        claudeResults.push({ sourceId: target.sourceId || null, path: target.filePath, status: "unchanged" });
+      }
       continue;
     }
 
@@ -325,26 +473,38 @@ function installHabitatHooks(options = {}) {
 
     writeJsonAtomic(target.filePath, mutated);
     installedCount++;
+    if (target.provider === "claude") {
+      claudeResults.push({ sourceId: target.sourceId || null, path: target.filePath, status: "installed" });
+    }
   }
 
-  return { ok: errors.length === 0, installedCount, skippedInvalid, backupsCreated, errors };
+  return { ok: errors.length === 0, installedCount, skippedInvalid, backupsCreated, errors, claudeResults };
 }
 
 const repairHabitatHooks = installHabitatHooks;
 
 function uninstallHabitatHooks(options = {}) {
+  const providerFilter = Array.isArray(options.providers) ? new Set(options.providers) : null;
   const paths = [
-    { provider: "claude", filePath: options.claudeSettingsPath || defaultClaudeSettingsPath(), events: CLAUDE_EVENTS },
+    ...resolveClaudeTargetList(options),
     { provider: "codex", filePath: options.codexHooksPath || defaultCodexHooksPath(), events: CODEX_EVENTS },
     { provider: "antigravity", filePath: options.antigravityHooksPath || defaultAntigravityHooksPath(), events: ANTIGRAVITY_EVENTS },
-  ];
+  ].filter((t) => !providerFilter || providerFilter.has(t.provider));
 
   let uninstalledCount = 0;
   let skippedInvalid = 0;
   let backupsCreated = 0;
   const errors = [];
+  const claudeResults = [];
 
   for (const target of paths) {
+    if (target.invalidPath) {
+      skippedInvalid++;
+      const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-path", message: "Caminho inválido" };
+      errors.push(errEntry);
+      if (target.provider === "claude") claudeResults.push({ ...errEntry, status: "error" });
+      continue;
+    }
     if (!fs.existsSync(target.filePath)) continue;
 
     let content = "";
@@ -354,7 +514,17 @@ function uninstallHabitatHooks(options = {}) {
       data = JSON.parse(content);
     } catch (err) {
       skippedInvalid++;
-      errors.push({ provider: target.provider, error: "invalid-json", message: err.message });
+      const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-json", message: err.message };
+      errors.push(errEntry);
+      if (target.provider === "claude") claudeResults.push({ ...errEntry, path: target.filePath, status: "error" });
+      continue;
+    }
+
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      skippedInvalid++;
+      const errEntry = { provider: target.provider, ...(target.sourceId ? { sourceId: target.sourceId } : {}), error: "invalid-json", message: "JSON root must be an object" };
+      errors.push(errEntry);
+      if (target.provider === "claude") claudeResults.push({ ...errEntry, path: target.filePath, status: "error" });
       continue;
     }
 
@@ -426,9 +596,12 @@ function uninstallHabitatHooks(options = {}) {
       writeJsonAtomic(target.filePath, data);
       uninstalledCount++;
     }
+    if (target.provider === "claude") {
+      claudeResults.push({ sourceId: target.sourceId || null, path: target.filePath, status: changed ? "uninstalled" : "unchanged" });
+    }
   }
 
-  return { ok: errors.length === 0, uninstalledCount, skippedInvalid, backupsCreated, errors };
+  return { ok: errors.length === 0, uninstalledCount, skippedInvalid, backupsCreated, errors, claudeResults };
 }
 
 module.exports = {
@@ -443,6 +616,7 @@ module.exports = {
   buildHabitatHookCommand,
   resolveDefaultHookScriptPath,
   hasAgentHabitatMarker,
+  resolveClaudeTargetList,
   planHabitatHookSync,
   installHabitatHooks,
   repairHabitatHooks,

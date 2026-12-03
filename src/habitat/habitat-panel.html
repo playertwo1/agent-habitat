@@ -126,6 +126,21 @@
 
         <div class="settings-card">
           <div class="section-header-inline">
+            <h3>Perfis locais do Claude Code</h3>
+          </div>
+          <p class="hint">Registre pastas separadas de configuração (como <code>CLAUDE_CONFIG_DIR</code>) com apelidos locais. Nenhuma credencial é lida e caminhos completos não aparecem no resumo.</p>
+          <div id="claude-sources-list" class="diagnostics-grid"></div>
+          <div class="claude-source-form">
+            <input type="text" id="claude-source-dir" placeholder="Pasta de configuração do perfil" aria-label="Pasta de configuração do Claude">
+            <button type="button" class="action-btn" id="btn-pick-claude-dir">Escolher pasta</button>
+            <input type="text" id="claude-source-label" maxlength="24" placeholder="Apelido (ex.: Claude B)" aria-label="Apelido do perfil Claude">
+            <button type="button" class="action-btn primary" id="btn-add-claude-source">Visualizar e adicionar</button>
+          </div>
+          <div id="claude-source-preview" class="claude-source-preview" hidden></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="section-header-inline">
             <h3>Diagnóstico das 6 Superfícies Windows</h3>
             <button class="action-btn" id="btn-refresh-diag">Verificar superfícies</button>
           </div>
@@ -151,6 +166,7 @@
     <div class="modal-dialog">
       <h3>Confirmar Sincronização de Conectores</h3>
       <p>Deseja realmente aplicar os ganchos de integração local e criar arquivos de backup?</p>
+      <div id="hook-confirm-preview" class="hook-confirm-preview"></div>
       <div class="modal-actions">
         <button class="action-btn primary" id="modal-confirm-yes">Sim, sincronizar conectores</button>
         <button class="action-btn secondary" id="modal-confirm-cancel">Cancelar</button>

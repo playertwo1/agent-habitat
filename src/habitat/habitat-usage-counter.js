@@ -41,15 +41,16 @@ function createUsageCounter({ filePath, now = Date.now } = {}) {
     } catch {}
   }
 
-  function record({ provider, sessionId, event }, nowMs = now()) {
+  function record({ provider, sessionId, sourceId, event }, nowMs = now()) {
     if (!PROVIDERS.includes(provider)) return;
     const key = dayKey(nowMs);
     if (key !== seenDay) { seen = new Set(); seenDay = key; }
     if (!days[key]) days[key] = emptyDay();
     const bucket = days[key][provider] || (days[key][provider] = { sessions: 0, interactions: 0 });
     let changed = false;
-    if (typeof sessionId === "string" && sessionId && !seen.has(`${provider}:${sessionId}`)) {
-      seen.add(`${provider}:${sessionId}`);
+    const seenKey = `${provider}:${typeof sourceId === "string" && sourceId ? sourceId : "default"}:${sessionId}`;
+    if (typeof sessionId === "string" && sessionId && !seen.has(seenKey)) {
+      seen.add(seenKey);
       bucket.sessions += 1;
       changed = true;
     }

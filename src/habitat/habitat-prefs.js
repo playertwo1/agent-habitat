@@ -8,6 +8,7 @@ const { normalizeTheme } = require("./habitat-themes");
 const { normalizeQuestionCardStyle } = require("./habitat-cards");
 
 const { normalizeResidents } = require("./habitat-residents");
+const { normalizeClaudeConfigDirEntries } = require("../../hooks/claude-config-dirs");
 
 const HABITAT_ALLOWED_SCALES = Object.freeze([0.5, 1, 1.5, 2]);
 
@@ -29,6 +30,7 @@ const DEFAULT_HABITAT_PREFS = Object.freeze({
   lightMode: "auto",
   theme: "cozy-cottage-v2",
   residents: Object.freeze({}),
+  claudeSources: Object.freeze([]),
 });
 
 function normalizeHabitatPrefs(input) {
@@ -80,6 +82,7 @@ function normalizeHabitatPrefs(input) {
   prefs.lightMode = normalizeLightMode(input.lightMode);
   prefs.theme = normalizeTheme(input.theme);
   prefs.residents = normalizeResidents(input.residents);
+  prefs.claudeSources = normalizeClaudeConfigDirEntries(input.claudeSources);
   prefs.questionCardStyle = normalizeQuestionCardStyle(input.questionCardStyle);
 
   // windowPosition
