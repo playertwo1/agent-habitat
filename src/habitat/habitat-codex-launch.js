@@ -13,13 +13,17 @@ function tryLaunchSemWt(bin, args, opts, deps = {}) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function launchCodexResume(cwd, sessionId, deps = {}) {
+async function launchCodexResume(cwd, sessionId, deps = {}, profile = null) {
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return { ok: false, message: "id de sessão do Codex inválido" };
   const _tryLaunch = (bin, args, opts) => tryLaunchSemWt(bin, args, opts, deps);
   const plat = (deps.platform || platform)();
+  const customHome = profile && profile.kind === "custom" && typeof profile.codexHome === "string" && profile.codexHome.trim()
+    ? profile.codexHome.trim()
+    : null;
+  const envOpt = customHome ? { env: { ...process.env, CODEX_HOME: customHome } } : {};
   let lastError = null;
   for (const c of buildTerminalCandidates("codex", ["resume", sessionId], plat, cwd, null)) {
-    const r = await _tryLaunch(c.bin, c.args, { detached: true, stdio: "ignore", windowsHide: false, cwd, ...(c.extraOpts || {}) });
+    const r = await _tryLaunch(c.bin, c.args, { detached: true, stdio: "ignore", windowsHide: false, cwd, ...envOpt, ...(c.extraOpts || {}) });
     if (r.ok) return { ok: true, terminal: c.bin };
     lastError = r.error;
   }

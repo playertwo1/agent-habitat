@@ -95,12 +95,13 @@ function createHabitatProviderAggregator({
     const rawSid = String(rawEvent.sessionId || "").trim();
     const sessionIdMissing = rawEvent.sessionIdMissing === true || !rawSid;
     let sessionId = rawSid || `${provider}:default`;
-    if (provider === "claude" && sessionIdMissing && (sourceKind === "unidentified" || sourceId === "claude:unidentified" || !sourceId)) {
+    const supportsMultiSource = provider === "claude" || provider === "codex";
+    if (supportsMultiSource && sessionIdMissing && (sourceKind === "unidentified" || sourceId === `${provider}:unidentified` || !sourceId)) {
       sessionId = Number.isInteger(rawEvent.ppid) && rawEvent.ppid > 0
         ? `unidentified:ppid:${rawEvent.ppid}`
         : `${provider}:unidentified`;
     }
-    const identityStatus = provider === "claude" && (sourceKind === "unidentified" || sourceId === "claude:unidentified" || sessionIdMissing)
+    const identityStatus = supportsMultiSource && (sourceKind === "unidentified" || sourceId === `${provider}:unidentified` || sessionIdMissing)
       ? "unidentified"
       : "confirmed";
 
@@ -433,7 +434,7 @@ function createHabitatProviderAggregator({
         sessionId: sid,
         sourceId: cleanSourceId,
         sourceKind: null,
-        identityStatus: cleanSourceId === "claude:unidentified" ? "unidentified" : "confirmed",
+        identityStatus: cleanSourceId === "claude:unidentified" || cleanSourceId === "codex:unidentified" ? "unidentified" : "confirmed",
         state: "needs_approval",
         errorNeedsAction: false,
         pendingPermission: true,

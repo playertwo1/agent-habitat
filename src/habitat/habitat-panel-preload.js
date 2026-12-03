@@ -25,6 +25,11 @@ contextBridge.exposeInMainWorld("habitatPanel", {
   addClaudeSource: (payload) => ipcRenderer.invoke("habitat:add-claude-source", payload),
   removeClaudeSource: (payload) => ipcRenderer.invoke("habitat:remove-claude-source", payload),
   renameClaudeSource: (payload) => ipcRenderer.invoke("habitat:rename-claude-source", payload),
+  previewCodexSources: () => ipcRenderer.invoke("habitat:preview-codex-sources"),
+  pickCodexSourceDir: () => ipcRenderer.invoke("habitat:pick-codex-source-dir"),
+  addCodexSource: (payload) => ipcRenderer.invoke("habitat:add-codex-source", payload),
+  removeCodexSource: (payload) => ipcRenderer.invoke("habitat:remove-codex-source", payload),
+  renameCodexSource: (payload) => ipcRenderer.invoke("habitat:rename-codex-source", payload),
   requestHookSync: (options) => ipcRenderer.invoke("habitat:request-hook-sync", options),
   uninstallHooks: () => ipcRenderer.invoke("habitat:uninstall-hooks"),
   close: () => ipcRenderer.invoke("habitat:close")

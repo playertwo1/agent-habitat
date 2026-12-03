@@ -268,11 +268,19 @@
   const btnPickClaudeDir = document.getElementById("btn-pick-claude-dir");
   const btnAddClaudeSource = document.getElementById("btn-add-claude-source");
   const claudeSourcePreview = document.getElementById("claude-source-preview");
+  const codexSourcesList = document.getElementById("codex-sources-list");
+  const codexSourceDirInput = document.getElementById("codex-source-dir");
+  const codexSourceLabelInput = document.getElementById("codex-source-label");
+  const btnPickCodexDir = document.getElementById("btn-pick-codex-dir");
+  const btnAddCodexSource = document.getElementById("btn-add-codex-source");
+  const codexSourcePreview = document.getElementById("codex-source-preview");
   const hookConfirmPreview = document.getElementById("hook-confirm-preview");
 
   const DELIVERY_LABELS_PTBR = {
     receiving: "Recebendo",
     "no-events": "Sem eventos",
+    "needs-review": "Aguardando revisão (/hooks)",
+    "hooks-disabled": "Desabilitado no config.toml",
     outdated: "Desatualizado",
     detected: "Detectado",
     "invalid-json": "JSON inválido"
@@ -335,44 +343,58 @@
       });
     }
 
-    // Claude local sources list (sem caminhos completos nem tokens)
-    if (claudeSourcesList) {
-      claudeSourcesList.innerHTML = "";
-      const diag = state.diagnostics || {};
-      const sources = Array.isArray(diag.claudeSources) ? diag.claudeSources : [];
-      sources.forEach(src => {
+    function renderProviderSourcesList(listEl, sources, unidentifiedCount, removeAttr, removeFn) {
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      (Array.isArray(sources) ? sources : []).forEach(src => {
         const item = document.createElement("div");
         item.className = "diagnostic-item";
         const statusText = DELIVERY_LABELS_PTBR[src.deliveryStatus] || "Sem eventos";
-        const isHealthy = src.deliveryStatus === "receiving" || src.hookStatus === "installed";
+        const isHealthy = src.deliveryStatus === "receiving" || (src.hookStatus === "installed" && src.deliveryStatus === "no-events");
         const countText = src.totalSessionCount > 0 ? ` (${src.activeSessionCount}/${src.totalSessionCount})` : "";
         const removeBtn = !src.primary
-          ? `<button type="button" class="action-btn" data-remove-claude-source="${escapeHtml(src.id)}">Remover</button>`
+          ? `<button type="button" class="action-btn" ${removeAttr}="${escapeHtml(src.id)}">Remover</button>`
           : "";
         item.innerHTML = `
           <span class="diagnostic-name">${escapeHtml(src.label)}${src.primary ? " (Principal)" : ""}${escapeHtml(countText)}</span>
           <span class="diagnostic-status ${isHealthy ? "detected" : ""}">${escapeHtml(statusText)}</span>
           ${removeBtn}
         `;
-        claudeSourcesList.appendChild(item);
+        listEl.appendChild(item);
       });
-      if (diag.unidentifiedClaudeEvents > 0) {
+      if (unidentifiedCount > 0) {
         const warn = document.createElement("p");
         warn.className = "metrics-note";
         warn.textContent = "Eventos recebidos sem origem identificada não sobrescrevem sessões confirmadas.";
-        claudeSourcesList.appendChild(warn);
+        listEl.appendChild(warn);
       }
-      claudeSourcesList.querySelectorAll("button[data-remove-claude-source]").forEach(btn => {
+      listEl.querySelectorAll(`button[${removeAttr}]`).forEach(btn => {
         btn.addEventListener("click", async () => {
-          const sourceId = btn.getAttribute("data-remove-claude-source");
-          if (!bridge.removeClaudeSource) return;
-          const res = await bridge.removeClaudeSource({ sourceId, uninstallHooks: true });
+          const sourceId = btn.getAttribute(removeAttr);
+          if (!removeFn) return;
+          const res = await removeFn({ sourceId, uninstallHooks: true });
           if (res && res.state) render(res.state);
         });
       });
     }
 
-    // Diagnostics (6 keys from habitat-adapters.js)
+    const diagState = state.diagnostics || {};
+    renderProviderSourcesList(
+      claudeSourcesList,
+      diagState.claudeSources,
+      diagState.unidentifiedClaudeEvents,
+      "data-remove-claude-source",
+      bridge.removeClaudeSource
+    );
+    renderProviderSourcesList(
+      codexSourcesList,
+      diagState.codexSources,
+      diagState.unidentifiedCodexEvents,
+      "data-remove-codex-source",
+      bridge.removeCodexSource
+    );
+
+    // Diagnostics (superfícies Windows)
     if (diagnosticsGrid) {
       diagnosticsGrid.innerHTML = "";
       const diag = state.diagnostics || {};
@@ -383,22 +405,43 @@
         const label = surfaceNamesPTBR[key] || key;
         let isDetected = false;
         let badgeText = "Não encontrado";
+        let titleAttr = "";
         if (typeof val === "boolean") {
           isDetected = val;
           badgeText = val ? "Detectado" : "Não encontrado";
         } else if (val && typeof val === "object") {
-          isDetected = Boolean(val.detected || val.installed);
-          badgeText = isDetected ? (val.installed ? "Hooks instalados" : "Detectado") : "Não encontrado";
+          if (val.supported === false || val.enabled === false) {
+            isDetected = false;
+            badgeText = "Desabilitada (sem suporte)";
+            if (typeof val.reason === "string" && val.reason) {
+              titleAttr = ` title="${escapeHtml(val.reason)}"`;
+            }
+          } else {
+            isDetected = Boolean(val.detected || val.installed);
+            badgeText = isDetected ? (val.installed ? "Hooks instalados" : "Detectado") : "Não encontrado";
+          }
         }
 
         const item = document.createElement("div");
         item.className = "diagnostic-item";
         item.innerHTML = `
           <span class="diagnostic-name">${escapeHtml(label)}</span>
-          <span class="diagnostic-status ${isDetected ? "detected" : ""}">${escapeHtml(badgeText)}</span>
+          <span class="diagnostic-status ${isDetected ? "detected" : ""}"${titleAttr}>${escapeHtml(badgeText)}</span>
         `;
         diagnosticsGrid.appendChild(item);
       });
+
+      const codexIde = diag.codexSurfaces && diag.codexSurfaces.codexIde;
+      if (codexIde) {
+        const item = document.createElement("div");
+        item.className = "diagnostic-item";
+        const reasonAttr = codexIde.reason ? ` title="${escapeHtml(codexIde.reason)}"` : "";
+        item.innerHTML = `
+          <span class="diagnostic-name">${escapeHtml(codexIde.label || "Codex IDE")}</span>
+          <span class="diagnostic-status"${reasonAttr}>Desabilitada (sem suporte)</span>
+        `;
+        diagnosticsGrid.appendChild(item);
+      }
     }
   }
 
@@ -455,7 +498,7 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
       btn.addEventListener("click", async () => {
         const row = rows[Number(btn.getAttribute("data-resume"))];
         btn.disabled = true;
-        const res = await bridge.resumeSession({ provider: row.provider, sessionId: row.sessionId });
+        const res = await bridge.resumeSession({ provider: row.provider, sessionId: row.sessionId, ...(row.sourceId ? { sourceId: row.sourceId } : {}) });
         if (!res || !res.ok) {
           btn.disabled = false;
           btn.insertAdjacentHTML("afterend", `<span class="metrics-note">${escapeHtml(HISTORY_REASONS[res && res.reason] || "Não foi possível retomar.")}</span>`);
@@ -555,75 +598,128 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
     });
   }
 
-  if (btnPickClaudeDir && bridge.pickClaudeSourceDir) {
-    btnPickClaudeDir.addEventListener("click", async () => {
-      const picked = await bridge.pickClaudeSourceDir();
-      if (!picked || picked.canceled) return;
-      if (claudeSourceDirInput) claudeSourceDirInput.value = picked.dir || "";
-    });
+  function bindProviderSourceForm({
+    dirInput,
+    labelInput,
+    btnPick,
+    btnAdd,
+    previewEl,
+    pickFn,
+    addFn,
+    confirmIdPrefix,
+  }) {
+    if (btnPick && pickFn) {
+      btnPick.addEventListener("click", async () => {
+        const picked = await pickFn();
+        if (!picked || picked.canceled) return;
+        if (dirInput) dirInput.value = picked.dir || "";
+      });
+    }
+
+    if (btnAdd && addFn) {
+      btnAdd.addEventListener("click", async () => {
+        const dir = dirInput ? dirInput.value.trim() : "";
+        const label = labelInput ? labelInput.value.trim() : "";
+        const prevRes = await addFn({ dir, label, previewOnly: true });
+        if (!prevRes || !prevRes.ok) {
+          if (previewEl) {
+            previewEl.hidden = false;
+            previewEl.textContent = (prevRes && prevRes.message) || "Não foi possível validar essa pasta.";
+          }
+          return;
+        }
+        const p = prevRes.preview;
+        if (previewEl && p) {
+          previewEl.hidden = false;
+          const eventsList = Array.isArray(p.eventsToWrite) ? p.eventsToWrite.join(", ") : "";
+          const confirmId = `btn-confirm-add-${confirmIdPrefix}`;
+          const cancelId = `btn-cancel-add-${confirmIdPrefix}`;
+          previewEl.innerHTML = `
+            <p><strong>Perfil:</strong> ${escapeHtml(p.label)}</p>
+            <p><strong>Arquivo:</strong> <code>${escapeHtml(p.targetFile)}</code></p>
+            <p><strong>Eventos:</strong> ${escapeHtml(eventsList || "Nenhum pendente")}</p>
+            <div class="modal-actions">
+              <button type="button" class="action-btn primary" id="${confirmId}">Confirmar e gravar ganchos</button>
+              <button type="button" class="action-btn secondary" id="${cancelId}">Cancelar</button>
+            </div>
+          `;
+          const btnConfirm = document.getElementById(confirmId);
+          const btnCancel = document.getElementById(cancelId);
+          if (btnCancel) {
+            btnCancel.addEventListener("click", () => {
+              previewEl.hidden = true;
+              previewEl.innerHTML = "";
+            });
+          }
+          if (btnConfirm) {
+            btnConfirm.addEventListener("click", async () => {
+              const added = await addFn({ dir, label, confirmInstall: true });
+              if (added && added.ok) {
+                previewEl.hidden = true;
+                previewEl.innerHTML = "";
+                if (dirInput) dirInput.value = "";
+                if (labelInput) labelInput.value = "";
+                if (added.state) render(added.state);
+              } else {
+                previewEl.textContent = (added && added.message) || "Falha ao adicionar perfil.";
+              }
+            });
+          }
+        }
+      });
+    }
   }
 
-  if (btnAddClaudeSource && bridge.addClaudeSource) {
-    btnAddClaudeSource.addEventListener("click", async () => {
-      const dir = claudeSourceDirInput ? claudeSourceDirInput.value.trim() : "";
-      const label = claudeSourceLabelInput ? claudeSourceLabelInput.value.trim() : "";
-      const prevRes = await bridge.addClaudeSource({ dir, label, previewOnly: true });
-      if (!prevRes || !prevRes.ok) {
-        if (claudeSourcePreview) {
-          claudeSourcePreview.hidden = false;
-          claudeSourcePreview.textContent = (prevRes && prevRes.message) || "Não foi possível validar essa pasta.";
-        }
-        return;
-      }
-      const p = prevRes.preview;
-      if (claudeSourcePreview && p) {
-        claudeSourcePreview.hidden = false;
-        const eventsList = Array.isArray(p.eventsToWrite) ? p.eventsToWrite.join(", ") : "";
-        claudeSourcePreview.innerHTML = `
-          <p><strong>Perfil:</strong> ${escapeHtml(p.label)}</p>
-          <p><strong>Arquivo:</strong> <code>${escapeHtml(p.targetFile)}</code></p>
-          <p><strong>Eventos:</strong> ${escapeHtml(eventsList || "Nenhum pendente")}</p>
-          <div class="modal-actions">
-            <button type="button" class="action-btn primary" id="btn-confirm-add-claude">Confirmar e gravar ganchos</button>
-            <button type="button" class="action-btn secondary" id="btn-cancel-add-claude">Cancelar</button>
-          </div>
-        `;
-        const btnConfirm = document.getElementById("btn-confirm-add-claude");
-        const btnCancel = document.getElementById("btn-cancel-add-claude");
-        if (btnCancel) {
-          btnCancel.addEventListener("click", () => {
-            claudeSourcePreview.hidden = true;
-            claudeSourcePreview.innerHTML = "";
-          });
-        }
-        if (btnConfirm) {
-          btnConfirm.addEventListener("click", async () => {
-            const added = await bridge.addClaudeSource({ dir, label, confirmInstall: true });
-            if (added && added.ok) {
-              claudeSourcePreview.hidden = true;
-              claudeSourcePreview.innerHTML = "";
-              if (claudeSourceDirInput) claudeSourceDirInput.value = "";
-              if (claudeSourceLabelInput) claudeSourceLabelInput.value = "";
-              if (added.state) render(added.state);
-            } else {
-              claudeSourcePreview.textContent = (added && added.message) || "Falha ao adicionar perfil.";
-            }
-          });
-        }
-      }
-    });
-  }
+  bindProviderSourceForm({
+    dirInput: claudeSourceDirInput,
+    labelInput: claudeSourceLabelInput,
+    btnPick: btnPickClaudeDir,
+    btnAdd: btnAddClaudeSource,
+    previewEl: claudeSourcePreview,
+    pickFn: bridge.pickClaudeSourceDir,
+    addFn: bridge.addClaudeSource,
+    confirmIdPrefix: "claude",
+  });
+
+  bindProviderSourceForm({
+    dirInput: codexSourceDirInput,
+    labelInput: codexSourceLabelInput,
+    btnPick: btnPickCodexDir,
+    btnAdd: btnAddCodexSource,
+    previewEl: codexSourcePreview,
+    pickFn: bridge.pickCodexSourceDir,
+    addFn: bridge.addCodexSource,
+    confirmIdPrefix: "codex",
+  });
 
   if (btnRequestSync) {
     btnRequestSync.addEventListener("click", async () => {
-      if (hookConfirmPreview && bridge.previewClaudeSources) {
-        try {
-          const prev = await bridge.previewClaudeSources();
-          if (prev && prev.ok && Array.isArray(prev.preview)) {
-            hookConfirmPreview.innerHTML = prev.preview.map((item) =>
-              `<p><strong>${escapeHtml(item.label)}:</strong> <code>${escapeHtml(item.targetFile)}</code> (${item.invalidJson ? "JSON inválido — será preservado" : `${item.eventsToWrite.length} evento(s) a gravar`})</p>`
-            ).join("");
+      if (hookConfirmPreview) {
+        const lines = [];
+        const appendPreview = (prefix, items) => {
+          for (const item of items) {
+            const extra = item.featureState === "disabled"
+              ? " [hooks=false no config.toml]"
+              : (item.trustState === "needs-review" ? " [requer /hooks no Codex]" : "");
+            lines.push(
+              `<p><strong>${escapeHtml(prefix)} · ${escapeHtml(item.label)}:</strong> <code>${escapeHtml(item.targetFile)}</code> (${item.invalidJson ? "JSON inválido — será preservado" : `${item.eventsToWrite.length} evento(s) a gravar`}${escapeHtml(extra)})</p>`
+            );
           }
+        };
+        try {
+          if (bridge.previewClaudeSources) {
+            const prevClaude = await bridge.previewClaudeSources();
+            if (prevClaude && prevClaude.ok && Array.isArray(prevClaude.preview)) {
+              appendPreview("Claude", prevClaude.preview);
+            }
+          }
+          if (bridge.previewCodexSources) {
+            const prevCodex = await bridge.previewCodexSources();
+            if (prevCodex && prevCodex.ok && Array.isArray(prevCodex.preview)) {
+              appendPreview("Codex", prevCodex.preview);
+            }
+          }
+          if (lines.length) hookConfirmPreview.innerHTML = lines.join("");
         } catch {}
       }
       modalOverlay.hidden = false;

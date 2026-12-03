@@ -22,6 +22,7 @@ const {
 } = require("../habitat-identity");
 const {
   CLAUDE_EVENTS,
+  CODEX_EVENTS,
   installHabitatHooks,
   uninstallHabitatHooks,
   planHabitatHookSync
@@ -34,6 +35,15 @@ const {
   buildClaudeSyncPreview,
   computeClaudeSourcesDiagnostics
 } = require("./claude-sources");
+const {
+  listEffectiveCodexSources,
+  addCodexSourceEntry,
+  removeCodexSourceEntry,
+  renameCodexSourceEntry,
+  buildCodexSyncPreview,
+  computeCodexSourcesDiagnostics,
+  buildCodexSurfacesDiagnostics
+} = require("./codex-sources");
 const { createHabitatFocusController } = require("./habitat-focus");
 const { createHabitatCardManager } = require("./habitat-cards");
 const { DONE_SIGN_ART, createDoneSignTracker, doneSignFrame, doneSignHitRects, hitDoneSign } = require("./habitat-done-signs");
@@ -223,7 +233,7 @@ function resolveDemoPresetStates(presetName) {
   };
 }
 
-function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, prefs = null, claudeSources = null, planOptions = {} } = {}) {
+function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, prefs = null, claudeSources = null, codexSources = null, planOptions = {} } = {}) {
   let surfaces = {};
   if (runtime && typeof runtime.inspectSurfaces === "function") {
     try {
@@ -239,10 +249,19 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
       label: s.label,
       primary: s.primary,
     }));
+  const effectiveCodexSources = codexSources || listEffectiveCodexSources(prefs && prefs.codexSources);
+  const codexHooksPaths = effectiveCodexSources
+    .filter((s) => typeof (s.hooksPath || s.targetPath) === "string" && (s.hooksPath || s.targetPath))
+    .map((s) => ({
+      filePath: s.hooksPath || s.targetPath,
+      sourceId: s.id,
+      label: s.label,
+      primary: s.primary,
+    }));
   let plan = null;
   let targets = {};
   try {
-    plan = planHabitatHookSync({ ...planOptions, claudeSettingsPaths });
+    plan = planHabitatHookSync({ ...planOptions, claudeSettingsPaths, codexHooksPaths });
     targets = (plan && plan.targets) || {};
   } catch {}
   const claudeSourcesDiag = computeClaudeSourcesDiagnostics({
@@ -250,12 +269,28 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
     runtime,
     plan,
   });
+  const codexSourcesDiag = computeCodexSourcesDiagnostics({
+    sources: effectiveCodexSources,
+    runtime,
+    plan,
+  });
+  const codexSurfaces = buildCodexSurfacesDiagnostics({
+    surfaces,
+    codexSourcesDiag,
+  });
   const anyClaudeInstalled = claudeSourcesDiag.some((s) => s.hookStatus === "installed")
     || Boolean(targets.claude && targets.claude.hasMarker);
   const anyClaudeDetected = Boolean(surfaces.claudeCli)
     || claudeSourcesDiag.some((s) => s.dirExists);
+  const anyCodexInstalled = codexSourcesDiag.some((s) => s.hookStatus === "installed")
+    || Boolean(targets.codex && targets.codex.hasMarker);
+  const anyCodexDetected = Boolean(surfaces.codexCli)
+    || codexSourcesDiag.some((s) => s.dirExists);
   const unidentifiedClaudeEvents = runtime && typeof runtime.getUnidentifiedEventCount === "function"
     ? runtime.getUnidentifiedEventCount("claude")
+    : 0;
+  const unidentifiedCodexEvents = runtime && typeof runtime.getUnidentifiedEventCount === "function"
+    ? runtime.getUnidentifiedEventCount("codex")
     : 0;
   return {
     claudeHook: {
@@ -266,10 +301,15 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
     claudeSources: claudeSourcesDiag,
     unidentifiedClaudeEvents,
     codexHook: {
-      detected: Boolean(surfaces.codexCli),
-      installed: Boolean(targets.codex && targets.codex.hasMarker)
+      detected: anyCodexDetected,
+      installed: anyCodexInstalled,
+      supported: true,
+      enabled: true,
     },
-    codexRollout: Boolean(surfaces.codexDesktop),
+    codexRollout: codexSurfaces.codexDesktop,
+    codexSurfaces,
+    codexSources: codexSourcesDiag,
+    unidentifiedCodexEvents,
     antigravityHook: {
       detected: Boolean(surfaces.antigravityCli),
       installed: Boolean(targets.antigravity && targets.antigravity.hasMarker)
@@ -302,7 +342,7 @@ function resolveAggregatorSession(runtime, fullSnap, providerId) {
   return null;
 }
 
-function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice, completedToday, claudeSources } = {}) {
+function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice, completedToday, claudeSources, codexSources } = {}) {
   const now = Date.now();
   const fullSnap = runtime && typeof runtime.getSnapshot === "function" ? runtime.getSnapshot(now) : null;
   const demoSnap = demoMode && demoSceneMachine && typeof demoSceneMachine.getSnapshot === "function"
@@ -311,7 +351,11 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
   const sceneSnap = demoSnap || extractSceneSnapshot(fullSnap);
   const residentsSnap = sceneSnap.residents || {};
   const effectiveSources = claudeSources || listEffectiveClaudeSources(prefs && prefs.claudeSources);
-  const sourceLabelById = new Map(effectiveSources.map((s) => [s.id, s.label]));
+  const effectiveCodexSources = codexSources || listEffectiveCodexSources(prefs && prefs.codexSources);
+  const sourceLabelById = new Map([
+    ...effectiveSources.map((s) => [s.id, s.label]),
+    ...effectiveCodexSources.map((s) => [s.id, s.label]),
+  ]);
 
   const residentDefs = [
     { id: "claude", name: "Claude Code", defaultSurface: "Conector local do Claude" },
@@ -331,7 +375,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
       sessionId: s.sessionId,
       sourceId: s.sourceId || null,
       sourceLabel: (s.sourceId && sourceLabelById.get(s.sourceId))
-        || (s.identityStatus === "unidentified" ? "Não identificada" : (id === "claude" ? "Padrão" : "")),
+        || (s.identityStatus === "unidentified" ? "Não identificada" : ((id === "claude" || id === "codex") ? "Padrão" : "")),
       identityStatus: s.identityStatus || "confirmed",
       state: s.state || "idle",
       project: s.cwdName || "Nenhum",
@@ -352,7 +396,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
     };
   });
 
-  const { claudeSources: _omittedPaths, ...safePrefs } = prefs || {};
+  const { claudeSources: _omittedPaths, codexSources: _omittedCodexPaths, ...safePrefs } = prefs || {};
 
   return {
     scale: (prefs && prefs.scale) || 1.5,
@@ -365,7 +409,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
     themes: themes || [],
     residentOptions,
     updateNotice: updateNotice || null,
-    diagnostics: diagnostics || computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs, claudeSources: effectiveSources })
+    diagnostics: diagnostics || computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs, claudeSources: effectiveSources, codexSources: effectiveCodexSources })
   };
 }
 
@@ -419,9 +463,15 @@ function runHabitatAppMode(electron) {
       if (match && !match.primary) return { kind: "custom", configDir: match.dir };
       return { kind: "default", configDir: null };
     },
+    resolveCodexProfile: (sourceId) => {
+      if (!sourceId) return { kind: "default", codexHome: null };
+      const match = listEffectiveCodexSources(prefs.codexSources).find((s) => s.id === sourceId);
+      if (match && !match.primary) return { kind: "custom", codexHome: match.dir };
+      return { kind: "default", codexHome: null };
+    },
     launch: (mode, cwd, sessionId, profile = null) => (
       mode === "codex-resume"
-        ? launchCodexResume(cwd, sessionId)
+        ? launchCodexResume(cwd, sessionId, {}, profile)
         : launchClaudeSession(mode, cwd, sessionId, { tryLaunch: tryLaunchSemWt }, profile)
     )
   });
@@ -999,129 +1049,186 @@ function runHabitatAppMode(electron) {
       return state;
     });
 
-    ipcMain.handle("habitat:preview-claude-sources", () => {
-      const sources = listEffectiveClaudeSources(prefs.claudeSources);
-      const plan = planHabitatHookSync({
-        claudeSettingsPaths: sources.map((s) => ({ filePath: s.settingsPath, sourceId: s.id, label: s.label, primary: s.primary })),
-      });
-      return {
-        ok: true,
-        preview: buildClaudeSyncPreview(sources, plan, CLAUDE_EVENTS),
-        events: [...CLAUDE_EVENTS],
-      };
-    });
+    function registerProviderSourceIpc({
+      provider,
+      ipcPrefix,
+      prefKey,
+      dialogTitle,
+      planOptKey,
+      events,
+      listEffective,
+      addEntry,
+      removeEntry,
+      renameEntry,
+      buildPreview,
+    }) {
+      const targetPathOf = (s) => s.targetPath || s.settingsPath || s.hooksPath;
+      const toPlanTargets = (sources, includePrimaryFlags = false) =>
+        sources.map((s) => ({
+          filePath: targetPathOf(s),
+          sourceId: s.id,
+          label: s.label,
+          ...(includePrimaryFlags ? { primary: s.primary, createMissing: !s.primary } : {}),
+        }));
 
-    ipcMain.handle("habitat:pick-claude-source-dir", async () => {
-      if (!dialog || typeof dialog.showOpenDialog !== "function") {
-        return { canceled: true };
-      }
-      const res = await dialog.showOpenDialog(panelWin || undefined, {
-        title: "Selecionar pasta de configuração do Claude Code",
-        properties: ["openDirectory"],
-      });
-      if (!res || res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) {
-        return { canceled: true };
-      }
-      const dir = res.filePaths[0];
-      const sources = listEffectiveClaudeSources(prefs.claudeSources);
-      const probeAdd = addClaudeSourceEntry(prefs.claudeSources, { dir, label: "" });
-      const previewSource = probeAdd.ok ? probeAdd.source : null;
-      const previewPlan = previewSource
-        ? planHabitatHookSync({
-            claudeSettingsPaths: [{ filePath: previewSource.settingsPath, sourceId: previewSource.id, label: previewSource.label }],
-          })
-        : null;
-      return {
-        canceled: false,
-        dir,
-        valid: probeAdd.ok,
-        reason: probeAdd.reason || null,
-        message: probeAdd.message || null,
-        preview: previewSource ? buildClaudeSyncPreview([previewSource], previewPlan, CLAUDE_EVENTS)[0] : null,
-        existingCount: sources.length,
-      };
-    });
-
-    ipcMain.handle("habitat:add-claude-source", (event, payload) => {
-      const added = addClaudeSourceEntry(prefs.claudeSources, payload);
-      if (!added.ok) {
-        return { ok: false, reason: added.reason, message: added.message };
-      }
-      if (payload && payload.previewOnly === true) {
-        const previewPlan = planHabitatHookSync({
-          claudeSettingsPaths: [{ filePath: added.source.settingsPath, sourceId: added.source.id, label: added.source.label }],
-        });
+      ipcMain.handle(`habitat:preview-${ipcPrefix}-sources`, () => {
+        const sources = listEffective(prefs[prefKey]);
+        const plan = planHabitatHookSync({ [planOptKey]: toPlanTargets(sources, true) });
         return {
           ok: true,
-          previewOnly: true,
-          preview: buildClaudeSyncPreview([added.source], previewPlan, CLAUDE_EVENTS)[0],
+          preview: buildPreview(sources, plan, events),
+          events: [...events],
         };
-      }
-      if (payload && payload.confirmInstall === true) {
-        const syncRes = installHabitatHooks({
-          confirm: true,
-          providers: ["claude"],
-          claudeSettingsPaths: [{
-            filePath: added.source.settingsPath,
-            sourceId: added.source.id,
-            label: added.source.label,
-            createMissing: true,
-          }],
-        });
-        if (!syncRes.ok) {
-          return { ok: false, reason: "hook-install-failed", errors: syncRes.errors };
+      });
+
+      ipcMain.handle(`habitat:pick-${ipcPrefix}-source-dir`, async () => {
+        if (!dialog || typeof dialog.showOpenDialog !== "function") {
+          return { canceled: true };
         }
-      }
-      prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { claudeSources: added.entries } });
-      lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
-      const state = getPanelState();
-      pushPanelState(state);
-      return { ok: true, sourceId: added.source.id, state };
-    });
-
-    ipcMain.handle("habitat:remove-claude-source", (event, payload) => {
-      const sourceId = typeof payload === "string" ? payload : payload && payload.sourceId;
-      const removed = removeClaudeSourceEntry(prefs.claudeSources, sourceId);
-      if (!removed.ok) {
-        return { ok: false, reason: removed.reason, message: removed.message };
-      }
-      if (!payload || payload.uninstallHooks !== false) {
-        uninstallHabitatHooks({
-          providers: ["claude"],
-          claudeSettingsPaths: [{ filePath: removed.removed.settingsPath, sourceId: removed.removed.id }],
+        const res = await dialog.showOpenDialog(panelWin || undefined, {
+          title: dialogTitle,
+          properties: ["openDirectory"],
         });
-      }
-      prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { claudeSources: removed.entries } });
-      lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
-      const state = getPanelState();
-      pushPanelState(state);
-      return { ok: true, state };
+        if (!res || res.canceled || !Array.isArray(res.filePaths) || !res.filePaths[0]) {
+          return { canceled: true };
+        }
+        const dir = res.filePaths[0];
+        const sources = listEffective(prefs[prefKey]);
+        const probeAdd = addEntry(prefs[prefKey], { dir, label: "" });
+        const previewSource = probeAdd.ok ? probeAdd.source : null;
+        const previewPlan = previewSource
+          ? planHabitatHookSync({
+              [planOptKey]: [{ filePath: targetPathOf(previewSource), sourceId: previewSource.id, label: previewSource.label }],
+            })
+          : null;
+        return {
+          canceled: false,
+          dir,
+          valid: probeAdd.ok,
+          reason: probeAdd.reason || null,
+          message: probeAdd.message || null,
+          preview: previewSource ? buildPreview([previewSource], previewPlan, events)[0] : null,
+          existingCount: sources.length,
+        };
+      });
+
+      ipcMain.handle(`habitat:add-${ipcPrefix}-source`, (event, payload) => {
+        const added = addEntry(prefs[prefKey], payload);
+        if (!added.ok) {
+          return { ok: false, reason: added.reason, message: added.message };
+        }
+        if (payload && payload.previewOnly === true) {
+          const previewPlan = planHabitatHookSync({
+            [planOptKey]: [{ filePath: targetPathOf(added.source), sourceId: added.source.id, label: added.source.label }],
+          });
+          return {
+            ok: true,
+            previewOnly: true,
+            preview: buildPreview([added.source], previewPlan, events)[0],
+          };
+        }
+        if (payload && payload.confirmInstall === true) {
+          const syncRes = installHabitatHooks({
+            confirm: true,
+            providers: [provider],
+            [planOptKey]: [{
+              filePath: targetPathOf(added.source),
+              sourceId: added.source.id,
+              label: added.source.label,
+              createMissing: true,
+            }],
+          });
+          if (!syncRes.ok) {
+            return { ok: false, reason: "hook-install-failed", errors: syncRes.errors };
+          }
+        }
+        prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { [prefKey]: added.entries } });
+        lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
+        const state = getPanelState();
+        pushPanelState(state);
+        return { ok: true, sourceId: added.source.id, state };
+      });
+
+      ipcMain.handle(`habitat:remove-${ipcPrefix}-source`, (event, payload) => {
+        const sourceId = typeof payload === "string" ? payload : payload && payload.sourceId;
+        const removed = removeEntry(prefs[prefKey], sourceId);
+        if (!removed.ok) {
+          return { ok: false, reason: removed.reason, message: removed.message };
+        }
+        if (!payload || payload.uninstallHooks !== false) {
+          uninstallHabitatHooks({
+            providers: [provider],
+            [planOptKey]: [{ filePath: targetPathOf(removed.removed), sourceId: removed.removed.id }],
+          });
+        }
+        prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { [prefKey]: removed.entries } });
+        lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
+        const state = getPanelState();
+        pushPanelState(state);
+        return { ok: true, state };
+      });
+
+      ipcMain.handle(`habitat:rename-${ipcPrefix}-source`, (event, payload) => {
+        const renamed = renameEntry(
+          prefs[prefKey],
+          payload && payload.sourceId,
+          payload && payload.label
+        );
+        if (!renamed.ok) {
+          return { ok: false, reason: renamed.reason, message: renamed.message };
+        }
+        prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { [prefKey]: renamed.entries } });
+        lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
+        const state = getPanelState();
+        pushPanelState(state);
+        return { ok: true, state };
+      });
+    }
+
+    registerProviderSourceIpc({
+      provider: "claude",
+      ipcPrefix: "claude",
+      prefKey: "claudeSources",
+      dialogTitle: "Selecionar pasta de configuração do Claude Code",
+      planOptKey: "claudeSettingsPaths",
+      events: CLAUDE_EVENTS,
+      listEffective: listEffectiveClaudeSources,
+      addEntry: addClaudeSourceEntry,
+      removeEntry: removeClaudeSourceEntry,
+      renameEntry: renameClaudeSourceEntry,
+      buildPreview: buildClaudeSyncPreview,
     });
 
-    ipcMain.handle("habitat:rename-claude-source", (event, payload) => {
-      const renamed = renameClaudeSourceEntry(
-        prefs.claudeSources,
-        payload && payload.sourceId,
-        payload && payload.label
-      );
-      if (!renamed.ok) {
-        return { ok: false, reason: renamed.reason, message: renamed.message };
-      }
-      prefs = saveHabitatPrefs({ filePath: prefsPath, patch: { claudeSources: renamed.entries } });
-      lastDiagnostics = computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs });
-      const state = getPanelState();
-      pushPanelState(state);
-      return { ok: true, state };
+    registerProviderSourceIpc({
+      provider: "codex",
+      ipcPrefix: "codex",
+      prefKey: "codexSources",
+      dialogTitle: "Selecionar pasta CODEX_HOME do Codex",
+      planOptKey: "codexHooksPaths",
+      events: CODEX_EVENTS,
+      listEffective: listEffectiveCodexSources,
+      addEntry: addCodexSourceEntry,
+      removeEntry: removeCodexSourceEntry,
+      renameEntry: renameCodexSourceEntry,
+      buildPreview: buildCodexSyncPreview,
     });
 
     ipcMain.handle("habitat:request-hook-sync", async (event, opts) => {
       if (!opts || !opts.confirm) return { ok: false, error: "confirmation-required" };
       try {
-        const sources = listEffectiveClaudeSources(prefs.claudeSources);
+        const claudeSrcs = listEffectiveClaudeSources(prefs.claudeSources);
+        const codexSrcs = listEffectiveCodexSources(prefs.codexSources);
         const result = installHabitatHooks({
           confirm: true,
-          claudeSettingsPaths: sources.map((s) => ({
+          claudeSettingsPaths: claudeSrcs.map((s) => ({
             filePath: s.settingsPath,
+            sourceId: s.id,
+            label: s.label,
+            primary: s.primary,
+            createMissing: !s.primary,
+          })),
+          codexHooksPaths: codexSrcs.map((s) => ({
+            filePath: s.hooksPath || s.targetPath,
             sourceId: s.id,
             label: s.label,
             primary: s.primary,
@@ -1139,10 +1246,16 @@ function runHabitatAppMode(electron) {
 
     ipcMain.handle("habitat:uninstall-hooks", async () => {
       try {
-        const sources = listEffectiveClaudeSources(prefs.claudeSources);
+        const claudeSrcs = listEffectiveClaudeSources(prefs.claudeSources);
+        const codexSrcs = listEffectiveCodexSources(prefs.codexSources);
         const result = uninstallHabitatHooks({
-          claudeSettingsPaths: sources.map((s) => ({
+          claudeSettingsPaths: claudeSrcs.map((s) => ({
             filePath: s.settingsPath,
+            sourceId: s.id,
+            label: s.label,
+          })),
+          codexHooksPaths: codexSrcs.map((s) => ({
+            filePath: s.hooksPath || s.targetPath,
             sourceId: s.id,
             label: s.label,
           })),

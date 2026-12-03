@@ -8,6 +8,8 @@ const os = require("os");
 const fs = require("fs");
 const { stdoutForAntigravityEvent } = require("./antigravity-stdout");
 const { resolveClaudeSourceIdentity } = require("./claude-source-id");
+const { resolveCodexSourceIdentity } = require("./codex-source-id");
+const { isCodexDesktopOriginator } = require("./codex-originator");
 
 const AGENT_HABITAT_HOOK_MARKER = "agent-habitat-hook.js";
 
@@ -227,17 +229,45 @@ async function main() {
   const entrypoint = stdinData.entrypoint || process.env.CLAUDE_CODE_ENTRYPOINT || "";
   const originator = stdinData.originator || process.env.AGENT_HABITAT_ORIGINATOR || "";
 
-  let claudeOrigin = null;
+  let originMeta = null;
   if (provider === "claude") {
     const identity = resolveClaudeSourceIdentity({
       env: process.env,
       explicitSourceId,
     });
     const isDesktop = entrypoint === "claude-desktop" || entrypoint.toLowerCase().includes("desktop");
-    claudeOrigin = {
+    originMeta = {
       sourceId: identity.sourceId,
       sourceKind: identity.sourceKind,
       surface: isDesktop ? "claude-desktop" : "claude-cli",
+    };
+  } else if (provider === "codex") {
+    const codexOrig = String(originator || process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE || "").trim().toLowerCase();
+    const codexEntry = String(entrypoint || "").trim().toLowerCase();
+    const codexSrc = String(stdinData.source || "").trim().toLowerCase();
+    const isCodexDesktopSurface = isCodexDesktopOriginator(codexOrig)
+      || codexOrig === "orca_desktop"
+      || codexOrig.includes("desktop")
+      || codexEntry === "codex-desktop";
+    const isCodexIdeSurface = codexOrig === "vscode" || codexSrc === "vscode" || codexEntry === "codex-ide";
+
+    // Superfícies App/Desktop e IDE do Codex permanecem desabilitadas até validação própria de entrega por perfil.
+    if (isCodexDesktopSurface || isCodexIdeSurface) {
+      if (blockingPermission) {
+        console.log(JSON.stringify({ decision: "ask" }));
+      }
+      process.exit(0);
+    }
+
+    const identity = resolveCodexSourceIdentity({
+      env: process.env,
+      explicitSourceId,
+      transcriptPath: stdinData.transcript_path,
+    });
+    originMeta = {
+      sourceId: identity.sourceId,
+      sourceKind: identity.sourceKind,
+      surface: "codex-cli",
     };
   }
 
@@ -248,7 +278,7 @@ async function main() {
     event: eventName,
     sessionId,
     ...(sessionIdMissing ? { sessionIdMissing: true } : {}),
-    ...(claudeOrigin || {}),
+    ...(originMeta || {}),
     pid: process.pid,
     ...(ppid !== null ? { ppid } : {}),
     cwdName,
