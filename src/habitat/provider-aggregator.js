@@ -95,7 +95,7 @@ function createHabitatProviderAggregator({
     const rawSid = String(rawEvent.sessionId || "").trim();
     const sessionIdMissing = rawEvent.sessionIdMissing === true || !rawSid;
     let sessionId = rawSid || `${provider}:default`;
-    const supportsMultiSource = provider === "claude" || provider === "codex";
+    const supportsMultiSource = provider === "claude" || provider === "codex" || provider === "antigravity";
     if (supportsMultiSource && sessionIdMissing && (sourceKind === "unidentified" || sourceId === `${provider}:unidentified` || !sourceId)) {
       sessionId = Number.isInteger(rawEvent.ppid) && rawEvent.ppid > 0
         ? `unidentified:ppid:${rawEvent.ppid}`
@@ -150,7 +150,9 @@ function createHabitatProviderAggregator({
     }
 
     const isPostInvocation = typeLower.includes("postinvocation");
-    const isInterrupt = !isPostInvocation && INTERRUPT_PATTERN.test(typeLower);
+    // StopInconclusive (Antigravity sem resultado confirmado) fecha a rodada sem comemorar, como uma interrupção.
+    const isStopPending = typeLower === "stoppending";
+    const isInterrupt = !isPostInvocation && (INTERRUPT_PATTERN.test(typeLower) || typeLower === "stopinconclusive");
     const isRoundStart = ROUND_START_EVENTS.has(typeLower);
     const isSessionStart = typeLower.includes("sessionstart");
     const isFailureOfTurn = typeLower.includes("stopfailure");
@@ -160,7 +162,7 @@ function createHabitatProviderAggregator({
     const isAttention = isPermission || isAsk;
     const isElicitationResult = typeLower.includes("elicitationresult");
     const hasBusyState = BUSY_STATES.has(stateLower);
-    const isTurnEnd = !isFailure && !isInterrupt && !isPostInvocation && !isAttention && !isElicitationResult &&
+    const isTurnEnd = !isFailure && !isInterrupt && !isPostInvocation && !isStopPending && !isAttention && !isElicitationResult &&
       !hasBusyState && !typeLower.startsWith("subagent") && (
       typeLower.includes("stop") ||
       typeLower.includes("attention") ||
@@ -168,7 +170,7 @@ function createHabitatProviderAggregator({
       typeLower.includes("codex-turn-end")
     );
     const isBusySignal = !isAttention && !isFailure && !isInterrupt && !isTurnEnd && !isPostInvocation && (
-      hasBusyState || isElicitationResult ||
+      hasBusyState || isElicitationResult || isStopPending ||
       isRoundStart || typeLower === "pretooluse" || typeLower === "posttooluse" ||
       typeLower === "subagentstart" || typeLower === "subagentstop"
     );
@@ -434,7 +436,7 @@ function createHabitatProviderAggregator({
         sessionId: sid,
         sourceId: cleanSourceId,
         sourceKind: null,
-        identityStatus: cleanSourceId === "claude:unidentified" || cleanSourceId === "codex:unidentified" ? "unidentified" : "confirmed",
+        identityStatus: /^(claude|codex|antigravity):unidentified$/.test(cleanSourceId || "") ? "unidentified" : "confirmed",
         state: "needs_approval",
         errorNeedsAction: false,
         pendingPermission: true,

@@ -274,6 +274,12 @@
   const btnPickCodexDir = document.getElementById("btn-pick-codex-dir");
   const btnAddCodexSource = document.getElementById("btn-add-codex-source");
   const codexSourcePreview = document.getElementById("codex-source-preview");
+  const antigravitySourcesList = document.getElementById("antigravity-sources-list");
+  const antigravitySourceDirInput = document.getElementById("antigravity-source-dir");
+  const antigravitySourceLabelInput = document.getElementById("antigravity-source-label");
+  const btnPickAntigravityDir = document.getElementById("btn-pick-antigravity-dir");
+  const btnAddAntigravitySource = document.getElementById("btn-add-antigravity-source");
+  const antigravitySourcePreview = document.getElementById("antigravity-source-preview");
   const hookConfirmPreview = document.getElementById("hook-confirm-preview");
 
   const DELIVERY_LABELS_PTBR = {
@@ -393,6 +399,13 @@
       "data-remove-codex-source",
       bridge.removeCodexSource
     );
+    renderProviderSourcesList(
+      antigravitySourcesList,
+      diagState.antigravitySources,
+      diagState.unidentifiedAntigravityEvents,
+      "data-remove-antigravity-source",
+      bridge.removeAntigravitySource
+    );
 
     // Diagnostics (superfícies Windows)
     if (diagnosticsGrid) {
@@ -430,6 +443,24 @@
         `;
         diagnosticsGrid.appendChild(item);
       });
+
+      // Superfícies do Antigravity: habilitada só com prova de entrega por origem; senão o motivo aparece.
+      for (const agySurface of Object.values(diag.antigravitySurfaces || {})) {
+        if (!agySurface || typeof agySurface !== "object") continue;
+        const item = document.createElement("div");
+        item.className = "diagnostic-item";
+        const enabled = agySurface.enabled === true;
+        const tip = enabled ? (agySurface.proof || "") : (agySurface.reason || "");
+        const tipAttr = tip ? ` title="${escapeHtml(tip)}"` : "";
+        const status = enabled
+          ? (agySurface.installed ? "Hooks instalados" : (agySurface.detected ? "Detectado" : "Habilitada (sem eventos)"))
+          : "Desabilitada (sem prova)";
+        item.innerHTML = `
+          <span class="diagnostic-name">${escapeHtml(agySurface.label || agySurface.surface || "Antigravity")}</span>
+          <span class="diagnostic-status ${enabled && (agySurface.installed || agySurface.detected) ? "detected" : ""}"${tipAttr}>${escapeHtml(status)}</span>
+        `;
+        diagnosticsGrid.appendChild(item);
+      }
 
       const codexIde = diag.codexSurfaces && diag.codexSurfaces.codexIde;
       if (codexIde) {
@@ -692,6 +723,17 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
     confirmIdPrefix: "codex",
   });
 
+  bindProviderSourceForm({
+    dirInput: antigravitySourceDirInput,
+    labelInput: antigravitySourceLabelInput,
+    btnPick: btnPickAntigravityDir,
+    btnAdd: btnAddAntigravitySource,
+    previewEl: antigravitySourcePreview,
+    pickFn: bridge.pickAntigravitySourceDir,
+    addFn: bridge.addAntigravitySource,
+    confirmIdPrefix: "antigravity",
+  });
+
   if (btnRequestSync) {
     btnRequestSync.addEventListener("click", async () => {
       if (hookConfirmPreview) {
@@ -717,6 +759,12 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
             const prevCodex = await bridge.previewCodexSources();
             if (prevCodex && prevCodex.ok && Array.isArray(prevCodex.preview)) {
               appendPreview("Codex", prevCodex.preview);
+            }
+          }
+          if (bridge.previewAntigravitySources) {
+            const prevAgy = await bridge.previewAntigravitySources();
+            if (prevAgy && prevAgy.ok && Array.isArray(prevAgy.preview)) {
+              appendPreview("Antigravity", prevAgy.preview);
             }
           }
           if (lines.length) hookConfirmPreview.innerHTML = lines.join("");

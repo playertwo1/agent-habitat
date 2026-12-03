@@ -10,6 +10,8 @@ const { stdoutForAntigravityEvent } = require("./antigravity-stdout");
 const { resolveClaudeSourceIdentity } = require("./claude-source-id");
 const { resolveCodexSourceIdentity } = require("./codex-source-id");
 const { isCodexDesktopOriginator } = require("./codex-originator");
+const { resolveAntigravitySourceIdentity } = require("./antigravity-source-id");
+const { pickAntigravityStopFields } = require("./antigravity-stop");
 
 const AGENT_HABITAT_HOOK_MARKER = "agent-habitat-hook.js";
 
@@ -270,6 +272,24 @@ async function main() {
       sourceKind: identity.sourceKind,
       surface: "codex-cli",
     };
+  } else if (provider === "antigravity") {
+    // A raiz efetiva vem dos caminhos que o Antigravity manda no stdin; GEMINI_HOME só vale sem eles
+    // (o CLI ignora GEMINI_HOME, o runtime ACP usa --gemini-dir). Nunca abre a transcrição.
+    // CLAUDE_CODE_ENTRYPOINT herdado de um terminal Claude/T3 não diz nada sobre o Antigravity.
+    const identity = resolveAntigravitySourceIdentity({
+      env: process.env,
+      explicitSourceId,
+      transcriptPath: stdinData.transcriptPath,
+      artifactDirectoryPath: stdinData.artifactDirectoryPath,
+    });
+    originMeta = {
+      sourceId: identity.sourceId,
+      sourceKind: identity.sourceKind,
+      surface: identity.sourceKind === "custom"
+        ? "antigravity-acp"
+        : (identity.sourceKind === "default" ? "antigravity-default" : "antigravity"),
+      ...(eventName === "Stop" ? { stop: pickAntigravityStopFields(stdinData) } : {}),
+    };
   }
 
   const payload = {
@@ -284,7 +304,7 @@ async function main() {
     ...(ppid !== null ? { ppid } : {}),
     cwdName,
     ...(typeof stdinData.cwd === "string" && stdinData.cwd.length <= 500 ? { cwd: stdinData.cwd } : {}),
-    entrypoint,
+    entrypoint: provider === "antigravity" ? String(stdinData.entrypoint || "") : entrypoint,
     originator,
     timestampMs: Date.now(),
     ...(blockingPermission ? { toolCall: { toolName: typeof (stdinData.tool_name || stdinData.toolName) === "string" ? String(stdinData.tool_name || stdinData.toolName).slice(0, 80) : "" } } : {}),

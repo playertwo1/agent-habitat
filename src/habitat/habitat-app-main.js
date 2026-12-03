@@ -23,6 +23,7 @@ const {
 const {
   CLAUDE_EVENTS,
   CODEX_EVENTS,
+  ANTIGRAVITY_EVENTS,
   installHabitatHooks,
   uninstallHabitatHooks,
   planHabitatHookSync
@@ -44,6 +45,15 @@ const {
   computeCodexSourcesDiagnostics,
   buildCodexSurfacesDiagnostics
 } = require("./codex-sources");
+const {
+  listEffectiveAntigravitySources,
+  addAntigravitySourceEntry,
+  removeAntigravitySourceEntry,
+  renameAntigravitySourceEntry,
+  buildAntigravitySyncPreview,
+  computeAntigravitySourcesDiagnostics,
+  buildAntigravitySurfacesDiagnostics
+} = require("./antigravity-sources");
 const { createHabitatFocusController } = require("./habitat-focus");
 const { createHabitatCardManager } = require("./habitat-cards");
 const { DONE_SIGN_ART, createDoneSignTracker, doneSignFrame, doneSignHitRects, hitDoneSign } = require("./habitat-done-signs");
@@ -233,7 +243,7 @@ function resolveDemoPresetStates(presetName) {
   };
 }
 
-function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, prefs = null, claudeSources = null, codexSources = null, planOptions = {} } = {}) {
+function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, prefs = null, claudeSources = null, codexSources = null, antigravitySources = null, planOptions = {} } = {}) {
   let surfaces = {};
   if (runtime && typeof runtime.inspectSurfaces === "function") {
     try {
@@ -258,10 +268,24 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
       label: s.label,
       primary: s.primary,
     }));
+  const effectiveAntigravitySources = antigravitySources || listEffectiveAntigravitySources(prefs && prefs.antigravitySources);
+  const antigravityHooksPaths = effectiveAntigravitySources
+    .filter((s) => typeof (s.hooksPath || s.targetPath) === "string" && (s.hooksPath || s.targetPath))
+    .map((s) => ({
+      filePath: s.hooksPath || s.targetPath,
+      sourceId: s.id,
+      label: s.label,
+      primary: s.primary,
+    }));
   let plan = null;
   let targets = {};
   try {
-    plan = planHabitatHookSync({ ...planOptions, claudeSettingsPaths, codexHooksPaths });
+    plan = planHabitatHookSync({
+      ...planOptions,
+      claudeSettingsPaths,
+      codexHooksPaths,
+      ...(planOptions && planOptions.antigravityHooksPath ? {} : { antigravityHooksPaths }),
+    });
     targets = (plan && plan.targets) || {};
   } catch {}
   const claudeSourcesDiag = computeClaudeSourcesDiagnostics({
@@ -278,6 +302,15 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
     surfaces,
     codexSourcesDiag,
   });
+  const antigravitySourcesDiag = computeAntigravitySourcesDiagnostics({
+    sources: effectiveAntigravitySources,
+    runtime,
+    plan,
+  });
+  const antigravitySurfaces = buildAntigravitySurfacesDiagnostics({
+    surfaces,
+    antigravitySourcesDiag,
+  });
   const anyClaudeInstalled = claudeSourcesDiag.some((s) => s.hookStatus === "installed")
     || Boolean(targets.claude && targets.claude.hasMarker);
   const anyClaudeDetected = Boolean(surfaces.claudeCli)
@@ -291,6 +324,9 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
     : 0;
   const unidentifiedCodexEvents = runtime && typeof runtime.getUnidentifiedEventCount === "function"
     ? runtime.getUnidentifiedEventCount("codex")
+    : 0;
+  const unidentifiedAntigravityEvents = runtime && typeof runtime.getUnidentifiedEventCount === "function"
+    ? runtime.getUnidentifiedEventCount("antigravity")
     : 0;
   return {
     claudeHook: {
@@ -311,10 +347,14 @@ function computeHabitatDiagnostics(runtime, { inspectLiveProcesses = false, pref
     codexSources: codexSourcesDiag,
     unidentifiedCodexEvents,
     antigravityHook: {
-      detected: Boolean(surfaces.antigravityCli),
-      installed: Boolean(targets.antigravity && targets.antigravity.hasMarker)
+      detected: Boolean(surfaces.antigravityCli) || antigravitySourcesDiag.some((s) => s.dirExists),
+      installed: antigravitySourcesDiag.some((s) => s.hookStatus === "installed")
+        || Boolean(targets.antigravity && targets.antigravity.hasMarker)
     },
-    antigravityExtension: Boolean(surfaces.antigravityIde)
+    antigravityExtension: Boolean(surfaces.antigravityIde),
+    antigravitySurfaces,
+    antigravitySources: antigravitySourcesDiag,
+    unidentifiedAntigravityEvents
   };
 }
 
@@ -342,7 +382,7 @@ function resolveAggregatorSession(runtime, fullSnap, providerId) {
   return null;
 }
 
-function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice, completedToday, claudeSources, codexSources } = {}) {
+function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, diagnostics, quota, usage, history, themes, updateNotice, completedToday, claudeSources, codexSources, antigravitySources } = {}) {
   const now = Date.now();
   const fullSnap = runtime && typeof runtime.getSnapshot === "function" ? runtime.getSnapshot(now) : null;
   const demoSnap = demoMode && demoSceneMachine && typeof demoSceneMachine.getSnapshot === "function"
@@ -352,9 +392,11 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
   const residentsSnap = sceneSnap.residents || {};
   const effectiveSources = claudeSources || listEffectiveClaudeSources(prefs && prefs.claudeSources);
   const effectiveCodexSources = codexSources || listEffectiveCodexSources(prefs && prefs.codexSources);
+  const effectiveAntigravitySources = antigravitySources || listEffectiveAntigravitySources(prefs && prefs.antigravitySources);
   const sourceLabelById = new Map([
     ...effectiveSources.map((s) => [s.id, s.label]),
     ...effectiveCodexSources.map((s) => [s.id, s.label]),
+    ...effectiveAntigravitySources.map((s) => [s.id, s.label]),
   ]);
 
   const residentDefs = [
@@ -375,7 +417,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
       sessionId: s.sessionId,
       sourceId: s.sourceId || null,
       sourceLabel: (s.sourceId && sourceLabelById.get(s.sourceId))
-        || (s.identityStatus === "unidentified" ? "Não identificada" : ((id === "claude" || id === "codex") ? "Padrão" : "")),
+        || (s.identityStatus === "unidentified" ? "Não identificada" : "Padrão"),
       identityStatus: s.identityStatus || "confirmed",
       state: s.state || "idle",
       project: s.cwdName || "Nenhum",
@@ -396,7 +438,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
     };
   });
 
-  const { claudeSources: _omittedPaths, codexSources: _omittedCodexPaths, ...safePrefs } = prefs || {};
+  const { claudeSources: _omittedPaths, codexSources: _omittedCodexPaths, antigravitySources: _omittedAgyPaths, ...safePrefs } = prefs || {};
 
   return {
     scale: (prefs && prefs.scale) || 1.5,
@@ -409,7 +451,7 @@ function buildHabitatPanelState({ prefs, demoMode, runtime, demoSceneMachine, di
     themes: themes || [],
     residentOptions,
     updateNotice: updateNotice || null,
-    diagnostics: diagnostics || computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs, claudeSources: effectiveSources, codexSources: effectiveCodexSources })
+    diagnostics: diagnostics || computeHabitatDiagnostics(runtime, { inspectLiveProcesses: false, prefs, claudeSources: effectiveSources, codexSources: effectiveCodexSources, antigravitySources: effectiveAntigravitySources })
   };
 }
 
@@ -1213,11 +1255,26 @@ function runHabitatAppMode(electron) {
       buildPreview: buildCodexSyncPreview,
     });
 
+    registerProviderSourceIpc({
+      provider: "antigravity",
+      ipcPrefix: "antigravity",
+      prefKey: "antigravitySources",
+      dialogTitle: "Selecionar a raiz do perfil do Antigravity (GEMINI_HOME / --gemini-dir do T3)",
+      planOptKey: "antigravityHooksPaths",
+      events: ANTIGRAVITY_EVENTS,
+      listEffective: listEffectiveAntigravitySources,
+      addEntry: addAntigravitySourceEntry,
+      removeEntry: removeAntigravitySourceEntry,
+      renameEntry: renameAntigravitySourceEntry,
+      buildPreview: buildAntigravitySyncPreview,
+    });
+
     ipcMain.handle("habitat:request-hook-sync", async (event, opts) => {
       if (!opts || !opts.confirm) return { ok: false, error: "confirmation-required" };
       try {
         const claudeSrcs = listEffectiveClaudeSources(prefs.claudeSources);
         const codexSrcs = listEffectiveCodexSources(prefs.codexSources);
+        const agySrcs = listEffectiveAntigravitySources(prefs.antigravitySources);
         const result = installHabitatHooks({
           confirm: true,
           claudeSettingsPaths: claudeSrcs.map((s) => ({
@@ -1228,6 +1285,13 @@ function runHabitatAppMode(electron) {
             createMissing: !s.primary,
           })),
           codexHooksPaths: codexSrcs.map((s) => ({
+            filePath: s.hooksPath || s.targetPath,
+            sourceId: s.id,
+            label: s.label,
+            primary: s.primary,
+            createMissing: !s.primary,
+          })),
+          antigravityHooksPaths: agySrcs.map((s) => ({
             filePath: s.hooksPath || s.targetPath,
             sourceId: s.id,
             label: s.label,
@@ -1248,6 +1312,7 @@ function runHabitatAppMode(electron) {
       try {
         const claudeSrcs = listEffectiveClaudeSources(prefs.claudeSources);
         const codexSrcs = listEffectiveCodexSources(prefs.codexSources);
+        const agySrcs = listEffectiveAntigravitySources(prefs.antigravitySources);
         const result = uninstallHabitatHooks({
           claudeSettingsPaths: claudeSrcs.map((s) => ({
             filePath: s.settingsPath,
@@ -1255,6 +1320,11 @@ function runHabitatAppMode(electron) {
             label: s.label,
           })),
           codexHooksPaths: codexSrcs.map((s) => ({
+            filePath: s.hooksPath || s.targetPath,
+            sourceId: s.id,
+            label: s.label,
+          })),
+          antigravityHooksPaths: agySrcs.map((s) => ({
             filePath: s.hooksPath || s.targetPath,
             sourceId: s.id,
             label: s.label,

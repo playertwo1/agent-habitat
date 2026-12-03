@@ -27,6 +27,7 @@ function createProviderSourcesManager({
   provider,
   displayName,
   surface,
+  surfaceForSource = null,
   targetFileName,
   planListKey,
   planTargetKey,
@@ -40,6 +41,11 @@ function createProviderSourcesManager({
   computeSourceId,
   enrichSourceDiagnostics = null,
 } = {}) {
+  // Algumas fontes têm superfície por origem (Antigravity: raiz padrão x raiz de perfil do runtime ACP).
+  function surfaceOf(primary) {
+    return typeof surfaceForSource === "function" ? surfaceForSource(Boolean(primary)) : surface;
+  }
+
   function defaultLabelFor(canonicalDir, isPrimary, opts) {
     const derived = deriveProfileLabel(canonicalDir, opts);
     if (isPrimary && derived === "default") return "Padrão";
@@ -69,7 +75,7 @@ function createProviderSourcesManager({
       {
         id: primaryId,
         provider,
-        surface,
+        surface: surfaceOf(true),
         dir: canonicalPrimary,
         targetPath: pathApi.join(canonicalPrimary, targetFileName),
         settingsPath: pathApi.join(canonicalPrimary, targetFileName),
@@ -86,7 +92,7 @@ function createProviderSourcesManager({
       out.push({
         id: entry.id,
         provider,
-        surface,
+        surface: surfaceOf(false),
         dir: entry.dir,
         targetPath: targetFile,
         settingsPath: targetFile,
