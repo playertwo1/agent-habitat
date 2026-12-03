@@ -7,6 +7,7 @@ const path = require("path");
 const os = require("os");
 const fs = require("fs");
 const { stdoutForAntigravityEvent } = require("./antigravity-stdout");
+const { resolveClaudeSourceIdentity } = require("./claude-source-id");
 
 const AGENT_HABITAT_HOOK_MARKER = "agent-habitat-hook.js";
 
@@ -179,14 +180,31 @@ function requestPermissionFromHabitat(port, payload, timeoutMs = 45000) {
 async function main() {
   const args = process.argv.slice(2);
   const blockingPermission = args.includes("--blocking-permission");
-  const filteredArgs = args.filter((a) => a !== "--blocking-permission");
+  let explicitSourceId = null;
+  const filteredArgs = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--blocking-permission") continue;
+    if (a === "--source-id") {
+      if (i + 1 < args.length) {
+        explicitSourceId = args[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (a.startsWith("--source-id=")) {
+      explicitSourceId = a.slice("--source-id=".length);
+      continue;
+    }
+    filteredArgs.push(a);
+  }
 
   const provider = (filteredArgs[0] || "").toLowerCase();
   const eventName = filteredArgs[1] || "UnknownEvent";
 
   const stdinData = await readStdinWithTimeout(1500);
 
-  const sessionId =
+  const rawSessionId =
     stdinData.sessionId ||
     stdinData.session_id ||
     stdinData.conversation_id ||
@@ -194,7 +212,9 @@ async function main() {
     stdinData.thread_id ||
     stdinData.threadId ||
     stdinData.session?.id ||
-    `${provider || "generic"}:default`;
+    "";
+  const sessionIdMissing = !String(rawSessionId || "").trim();
+  const sessionId = sessionIdMissing ? `${provider || "generic"}:default` : String(rawSessionId).trim();
 
   let cwdName = "";
   if (stdinData.cwd && typeof stdinData.cwd === "string") {
@@ -204,6 +224,22 @@ async function main() {
   }
 
   const ppid = Number.isInteger(process.ppid) && process.ppid > 0 ? process.ppid : null;
+  const entrypoint = stdinData.entrypoint || process.env.CLAUDE_CODE_ENTRYPOINT || "";
+  const originator = stdinData.originator || process.env.AGENT_HABITAT_ORIGINATOR || "";
+
+  let claudeOrigin = null;
+  if (provider === "claude") {
+    const identity = resolveClaudeSourceIdentity({
+      env: process.env,
+      explicitSourceId,
+    });
+    const isDesktop = entrypoint === "claude-desktop" || entrypoint.toLowerCase().includes("desktop");
+    claudeOrigin = {
+      sourceId: identity.sourceId,
+      sourceKind: identity.sourceKind,
+      surface: isDesktop ? "claude-desktop" : "claude-cli",
+    };
+  }
 
   const payload = {
     schema: 1,
@@ -211,12 +247,14 @@ async function main() {
     agentId: stdinData.agentId || stdinData.agent_id || process.env.AGENT_HABITAT_AGENT_ID || "default",
     event: eventName,
     sessionId,
+    ...(sessionIdMissing ? { sessionIdMissing: true } : {}),
+    ...(claudeOrigin || {}),
     pid: process.pid,
     ...(ppid !== null ? { ppid } : {}),
     cwdName,
     ...(typeof stdinData.cwd === "string" && stdinData.cwd.length <= 500 ? { cwd: stdinData.cwd } : {}),
-    entrypoint: stdinData.entrypoint || process.env.CLAUDE_CODE_ENTRYPOINT || "",
-    originator: stdinData.originator || process.env.AGENT_HABITAT_ORIGINATOR || "",
+    entrypoint,
+    originator,
     timestampMs: Date.now(),
     ...(blockingPermission ? { toolCall: { toolName: typeof (stdinData.tool_name || stdinData.toolName) === "string" ? String(stdinData.tool_name || stdinData.toolName).slice(0, 80) : "" } } : {}),
   };

@@ -57,11 +57,17 @@ function createHabitatProviderAggregator({
     eventIdCacheByProvider.set(p, []);
   }
 
-  function checkEventIdDuplicate(provider, eventId) {
+  function buildSessionKey(sourceId, sessionId) {
+    const srcPart = typeof sourceId === "string" && sourceId.trim() ? sourceId.trim() : "default";
+    return `${srcPart}::${sessionId}`;
+  }
+
+  function checkEventIdDuplicate(provider, sourceId, eventId) {
     if (!eventId) return false;
     const cache = eventIdCacheByProvider.get(provider);
-    if (cache.includes(eventId)) return true;
-    cache.push(eventId);
+    const cacheKey = `${sourceId || "default"}::${eventId}`;
+    if (cache.includes(cacheKey)) return true;
+    cache.push(cacheKey);
     if (cache.length > 256) {
       cache.shift();
     }
@@ -74,14 +80,33 @@ function createHabitatProviderAggregator({
     const provider = mapAgentIdToProvider(agentCandidate);
     if (!provider) return false;
 
+    const sourceId = typeof rawEvent.sourceId === "string" && rawEvent.sourceId.trim()
+      ? rawEvent.sourceId.trim()
+      : (typeof rawEvent.source_id === "string" && rawEvent.source_id.trim() ? rawEvent.source_id.trim() : null);
+    const sourceKind = typeof rawEvent.sourceKind === "string" && rawEvent.sourceKind.trim()
+      ? rawEvent.sourceKind.trim().toLowerCase()
+      : null;
+
     const eventId = rawEvent.eventId;
-    if (eventId && checkEventIdDuplicate(provider, eventId)) {
+    if (eventId && checkEventIdDuplicate(provider, sourceId, eventId)) {
       return false;
     }
 
-    const sessionId = String(rawEvent.sessionId || "").trim() || `${provider}:default`;
+    const rawSid = String(rawEvent.sessionId || "").trim();
+    const sessionIdMissing = rawEvent.sessionIdMissing === true || !rawSid;
+    let sessionId = rawSid || `${provider}:default`;
+    if (provider === "claude" && sessionIdMissing && (sourceKind === "unidentified" || sourceId === "claude:unidentified" || !sourceId)) {
+      sessionId = Number.isInteger(rawEvent.ppid) && rawEvent.ppid > 0
+        ? `unidentified:ppid:${rawEvent.ppid}`
+        : `${provider}:unidentified`;
+    }
+    const identityStatus = provider === "claude" && (sourceKind === "unidentified" || sourceId === "claude:unidentified" || sessionIdMissing)
+      ? "unidentified"
+      : "confirmed";
+
+    const sessionKey = buildSessionKey(sourceId, sessionId);
     const providerSessions = sessionsByProvider.get(provider);
-    const existingSession = providerSessions.get(sessionId);
+    const existingSession = providerSessions.get(sessionKey);
 
     const timestampMs = Number.isFinite(rawEvent.timestampMs) ? rawEvent.timestampMs : null;
     const seq = Number.isFinite(rawEvent.seq) ? rawEvent.seq : null;
@@ -118,8 +143,8 @@ function createHabitatProviderAggregator({
       stateLower === "offline";
 
     if (isSessionEnd) {
-      providerSessions.delete(sessionId);
-      rememberEndedSession(provider, sessionId, timestampMs !== null ? timestampMs : nowMs, nowMs);
+      providerSessions.delete(sessionKey);
+      rememberEndedSession(provider, sessionKey, timestampMs !== null ? timestampMs : nowMs, nowMs);
       return true;
     }
 
@@ -153,12 +178,12 @@ function createHabitatProviderAggregator({
 
     // Sessão encerrada: só um novo início explícito, mais novo que o fim, a traz de volta.
     if (!existingSession) {
-      const ended = endedSessionsByProvider.get(provider).get(sessionId);
+      const ended = endedSessionsByProvider.get(provider).get(sessionKey);
       if (ended && nowMs - ended.atMs <= endedSessionTtlMs) {
         const reopens = (startsRound || isSessionStart) && (timestampMs === null || timestampMs > ended.timestampMs);
         if (!reopens) return false;
       }
-      endedSessionsByProvider.get(provider).delete(sessionId);
+      endedSessionsByProvider.get(provider).delete(sessionKey);
     }
 
     // Rodada já terminada: duplicata ou atraso não a reabre nem comemora de novo.
@@ -178,7 +203,11 @@ function createHabitatProviderAggregator({
       const ppidVal = Number.isInteger(rawEvent.ppid) && rawEvent.ppid > 0 ? rawEvent.ppid : null;
       const cwdInput = typeof rawEvent.cwdName === "string" ? rawEvent.cwdName.trim() : (rawEvent.cwd && typeof rawEvent.cwd === "string" ? path.basename(rawEvent.cwd) : "");
       session = {
+        sessionKey,
         sessionId,
+        sourceId,
+        sourceKind,
+        identityStatus,
         state: "idle",
         errorNeedsAction: false,
         pendingPermission: false,
@@ -200,8 +229,13 @@ function createHabitatProviderAggregator({
         surface: rawEvent.entrypoint || rawEvent.originator || rawEvent.surface || provider,
         stateBeforePermission: "busy"
       };
-      providerSessions.set(sessionId, session);
+      providerSessions.set(sessionKey, session);
     } else {
+      if (sourceId && !session.sourceId) session.sourceId = sourceId;
+      if (sourceKind && !session.sourceKind) session.sourceKind = sourceKind;
+      if (identityStatus === "confirmed" && session.identityStatus !== "confirmed") {
+        session.identityStatus = "confirmed";
+      }
       if (Number.isInteger(rawEvent.ppid) && rawEvent.ppid > 0) {
         session.ppid = rawEvent.ppid;
       }
@@ -372,17 +406,34 @@ function createHabitatProviderAggregator({
     return ["busy", "waiting_input", "needs_approval"].includes(st);
   }
 
-  function setPendingPermission({ agentId, provider: provParam, sessionId, pending, requestId: requestIdParam }, nowMs = Date.now()) {
+  function setPendingPermission({ agentId, provider: provParam, sourceId, sessionId, pending, requestId: requestIdParam }, nowMs = Date.now()) {
     const requestId = typeof requestIdParam === "string" && requestIdParam.trim() ? requestIdParam.trim() : null;
     const provider = mapAgentIdToProvider(provParam || agentId);
     if (!provider) return false;
     const providerSessions = sessionsByProvider.get(provider);
     const sid = String(sessionId || "").trim() || `${provider}:default`;
-    let session = providerSessions.get(sid);
+    const cleanSourceId = typeof sourceId === "string" && sourceId.trim() ? sourceId.trim() : null;
+    let sessionKey = buildSessionKey(cleanSourceId, sid);
+    let session = providerSessions.get(sessionKey);
+
+    if (!session && !cleanSourceId) {
+      const matches = [];
+      for (const [k, s] of providerSessions.entries()) {
+        if (s && s.sessionId === sid) matches.push([k, s]);
+      }
+      if (matches.length === 1) {
+        sessionKey = matches[0][0];
+        session = matches[0][1];
+      }
+    }
 
     if (!session && pending) {
       session = {
+        sessionKey,
         sessionId: sid,
+        sourceId: cleanSourceId,
+        sourceKind: null,
+        identityStatus: cleanSourceId === "claude:unidentified" ? "unidentified" : "confirmed",
         state: "needs_approval",
         errorNeedsAction: false,
         pendingPermission: true,
@@ -401,7 +452,7 @@ function createHabitatProviderAggregator({
         pid: null,
         stateBeforePermission: "busy"
       };
-      providerSessions.set(sid, session);
+      providerSessions.set(sessionKey, session);
       return true;
     }
 

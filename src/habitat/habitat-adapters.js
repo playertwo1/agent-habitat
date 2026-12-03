@@ -234,7 +234,12 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
   }
 
   const agentId = payload.agentId || payload.agent_id || "default";
-  const sessionId = payload.sessionId || payload.session_id || payload.conversationId || payload.conversation_id || `${provider}:default`;
+  const rawSessionId = firstId(payload.sessionId, payload.session_id, payload.conversationId, payload.conversation_id);
+  const sessionIdMissing = payload.sessionIdMissing === true || !rawSessionId;
+  const sessionId = rawSessionId || `${provider}:default`;
+  const sourceId = firstId(payload.sourceId, payload.source_id);
+  const sourceKindRaw = typeof payload.sourceKind === "string" ? payload.sourceKind.trim().toLowerCase() : "";
+  const sourceKind = ["default", "custom", "unidentified"].includes(sourceKindRaw) ? sourceKindRaw : null;
   const event = payload.event || payload.eventName || "UnknownEvent";
   const entrypoint = payload.entrypoint || "";
   const originator = payload.originator || "";
@@ -242,7 +247,7 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
 
   let surface = payload.surface || "";
   if (!surface) {
-    if (entrypoint === "claude-desktop" || entrypoint.includes("desktop")) {
+    if (entrypoint === "claude-desktop" || entrypoint.toLowerCase().includes("desktop")) {
       surface = "claude-desktop";
     } else if (["codex desktop", "codex_work_desktop", "orca_desktop"].includes(normOriginator)) {
       surface = "codex-desktop";
@@ -316,6 +321,9 @@ function normalizeHookPayloadToAggregatorEvent(rawPayload, nowMs = Date.now()) {
     provider,
     agentId,
     sessionId,
+    ...(sessionIdMissing ? { sessionIdMissing: true } : {}),
+    ...(sourceId ? { sourceId } : {}),
+    ...(sourceKind ? { sourceKind } : {}),
     event,
     state,
     errorNeedsAction,

@@ -24,6 +24,43 @@ function createHabitatRuntime(options = {}) {
   let lastStatesMap = new Map();
   const inflightPermissions = new Map();
   const answeredPermissions = new Set();
+  const observedSourcesByProvider = new Map();
+  const unidentifiedEventsByProvider = new Map();
+
+  function recordSourceObservation(normalized, nowMs) {
+    if (!normalized || !normalized.provider) return;
+    const prov = normalized.provider;
+    const isUnidentified = prov === "claude" && (
+      normalized.sourceKind === "unidentified"
+      || normalized.sourceId === "claude:unidentified"
+      || !normalized.sourceId
+      || normalized.sessionIdMissing === true
+    );
+    if (isUnidentified) {
+      unidentifiedEventsByProvider.set(prov, (unidentifiedEventsByProvider.get(prov) || 0) + 1);
+      if (!normalized.sourceId || normalized.sourceId === "claude:unidentified") return;
+    }
+    if (normalized.sourceId && normalized.sourceKind !== "unidentified") {
+      let map = observedSourcesByProvider.get(prov);
+      if (!map) {
+        map = new Map();
+        observedSourcesByProvider.set(prov, map);
+      }
+      const prev = map.get(normalized.sourceId) || {
+        sourceId: normalized.sourceId,
+        sourceKind: normalized.sourceKind || "custom",
+        lastEventAt: 0,
+        lastEventName: "",
+        eventCount: 0,
+        identityConfirmed: true,
+      };
+      prev.lastEventAt = nowMs;
+      prev.lastEventName = normalized.event || "";
+      prev.eventCount += 1;
+      if (normalized.sourceKind) prev.sourceKind = normalized.sourceKind;
+      map.set(normalized.sourceId, prev);
+    }
+  }
 
   let manifest = {
     doorAnchor: { x: 160, y: 120 },
@@ -78,23 +115,28 @@ function createHabitatRuntime(options = {}) {
 
     if (stateLower === "needs_approval" || eventNameLower.includes("permissionrequest")) {
       const accepted = aggregator.ingestEvent(normalized, nowMs);
-    if (accepted && onActivity) {
-      try {
-        onActivity({ provider, source: "event" });
-      } catch {}
-    }
+      if (accepted) {
+        recordSourceObservation(normalized, nowMs);
+        if (onActivity) {
+          try {
+            onActivity({ provider, source: "event", sourceId: normalized.sourceId || null });
+          } catch {}
+        }
+      }
       // Só um pedido novo e aceito levanta o destaque: repetido, resolvido ou atrasado não levanta outro.
       if (accepted && typeof aggregator.setPendingPermission === "function") {
-        aggregator.setPendingPermission({ provider, sessionId: normalized.sessionId, pending: true, requestId: normalized.requestId }, nowMs);
+        aggregator.setPendingPermission({
+          provider,
+          sourceId: normalized.sourceId,
+          sessionId: normalized.sessionId,
+          pending: true,
+          requestId: normalized.requestId
+        }, nowMs);
       }
       sceneMachine.setAllProviders(aggregator.toSceneProviderStates(nowMs), nowMs);
       sceneMachine.tick(nowMs);
       notifyStateTransitions(nowMs);
-      function dispose() {
-    // Idempotent teardown
-  }
-
-  return { accepted, snapshot: getSnapshot(nowMs) };
+      return { accepted, snapshot: getSnapshot(nowMs) };
     }
 
     if (
@@ -105,23 +147,36 @@ function createHabitatRuntime(options = {}) {
       eventNameLower === "stop"
     ) {
       if (typeof aggregator.setPendingPermission === "function") {
-        aggregator.setPendingPermission({ provider, sessionId: normalized.sessionId, pending: false }, nowMs);
+        aggregator.setPendingPermission({
+          provider,
+          sourceId: normalized.sourceId,
+          sessionId: normalized.sessionId,
+          pending: false
+        }, nowMs);
       }
     }
 
     const accepted = aggregator.ingestEvent(normalized, nowMs);
-    if (accepted && onActivity) {
-      try {
-        onActivity({ provider, source: "event" });
-      } catch {}
-    }
     if (accepted) {
+      recordSourceObservation(normalized, nowMs);
+      if (onActivity) {
+        try {
+          onActivity({ provider, source: "event", sourceId: normalized.sourceId || null });
+        } catch {}
+      }
       subagents.record({ provider, sessionId: normalized.sessionId, event: normalized.event, subagentId: rawPayload.agentId }, nowMs);
-    }
-    if (accepted && onAcceptedEvent) {
-      try {
-        onAcceptedEvent({ provider, sessionId: normalized.sessionId, event: normalized.event, cwd: rawPayload.cwd }, nowMs);
-      } catch {}
+      if (onAcceptedEvent) {
+        try {
+          onAcceptedEvent({
+            provider,
+            sourceId: normalized.sourceId || null,
+            sourceKind: normalized.sourceKind || null,
+            sessionId: normalized.sessionId,
+            event: normalized.event,
+            cwd: rawPayload.cwd
+          }, nowMs);
+        } catch {}
+      }
     }
 
     sceneMachine.setAllProviders(aggregator.toSceneProviderStates(nowMs), nowMs);
@@ -161,19 +216,60 @@ function createHabitatRuntime(options = {}) {
     };
   }
 
-  function getSessionForFocus(provider) {
+  function getProviderSessionsList(provider) {
     const provLower = mapAgentIdToProvider(provider);
-    if (!provLower || typeof aggregator.getSnapshot !== "function") return null;
+    if (!provLower || typeof aggregator.getSnapshot !== "function") return [];
     const snap = aggregator.getSnapshot(Date.now());
     const sessions =
       (snap && snap.sessions && snap.sessions[provLower]) ||
       (snap && snap.residents && snap.residents[provLower] && snap.residents[provLower].sessions) ||
       null;
-    if (!sessions) return null;
-    let list = Array.isArray(sessions) ? sessions : Object.values(sessions);
-    if (list.length === 0) return null;
+    if (!sessions) return [];
+    const list = Array.isArray(sessions) ? [...sessions] : Object.values(sessions);
     list.sort((a, b) => (b.lastEventAt || 0) - (a.lastEventAt || 0));
+    return list;
+  }
+
+  function getSessionForFocus(provider, options = {}) {
+    const list = getProviderSessionsList(provider);
+    if (list.length === 0) return null;
+    if (options && typeof options.sessionKey === "string" && options.sessionKey) {
+      return list.find((s) => s && s.sessionKey === options.sessionKey) || null;
+    }
     return list[0] || null;
+  }
+
+  function getFocusDecision(provider, options = {}) {
+    const list = getProviderSessionsList(provider);
+    if (list.length === 0) return { ambiguous: false, session: null, sessions: [] };
+    if (options && typeof options.sessionKey === "string" && options.sessionKey) {
+      const match = list.find((s) => s && s.sessionKey === options.sessionKey) || null;
+      return { ambiguous: false, session: match, sessions: list };
+    }
+    if (list.length === 1) {
+      return { ambiguous: false, session: list[0], sessions: list };
+    }
+    const active = list.filter((s) =>
+      ["busy", "waiting_input", "needs_approval"].includes(s.state) || (s.state === "error" && s.errorNeedsAction)
+    );
+    if (active.length === 1) {
+      return { ambiguous: false, session: active[0], sessions: list };
+    }
+    return { ambiguous: true, session: null, sessions: list };
+  }
+
+  function getObservedSources(provider) {
+    const provLower = mapAgentIdToProvider(provider);
+    const map = provLower ? observedSourcesByProvider.get(provLower) : null;
+    if (!map) return {};
+    const out = {};
+    for (const [k, v] of map.entries()) out[k] = { ...v };
+    return out;
+  }
+
+  function getUnidentifiedEventCount(provider) {
+    const provLower = mapAgentIdToProvider(provider);
+    return provLower ? (unidentifiedEventsByProvider.get(provLower) || 0) : 0;
   }
 
   function getResidentsSummary() {
@@ -280,7 +376,8 @@ function createHabitatRuntime(options = {}) {
     if (typeof id !== "string" && typeof id !== "number") return null;
     const text = String(id).trim();
     if (!text) return null;
-    return `${provider}|${String(payload.sessionId || payload.session_id || "")}|${text}`;
+    const sourceId = String(payload.sourceId || payload.source_id || "");
+    return `${provider}|${sourceId}|${String(payload.sessionId || payload.session_id || "")}|${text}`;
   }
 
   function resolvePendingPermission(provider, payload, requestKey, nowMs = Date.now()) {
@@ -292,8 +389,9 @@ function createHabitatRuntime(options = {}) {
     }
     if (typeof aggregator.setPendingPermission === "function") {
       const sessionId = payload.sessionId || payload.session_id || `${provider}:default`;
+      const sourceId = payload.sourceId || payload.source_id || undefined;
       const requestId = payload.requestId || payload.request_id || payload.permissionId || payload.id;
-      aggregator.setPendingPermission({ provider, sessionId, pending: false, requestId: requestId ? String(requestId) : undefined }, nowMs);
+      aggregator.setPendingPermission({ provider, sourceId, sessionId, pending: false, requestId: requestId ? String(requestId) : undefined }, nowMs);
     }
     sceneMachine.setAllProviders(aggregator.toSceneProviderStates(nowMs), nowMs);
     sceneMachine.tick(nowMs);
@@ -355,6 +453,9 @@ function createHabitatRuntime(options = {}) {
     inspectSurfaces,
     getSnapshot,
     getSessionForFocus,
+    getFocusDecision,
+    getObservedSources,
+    getUnidentifiedEventCount,
     getResidentsSummary,
     handlePermissionRequest,
     setReducedMotion,

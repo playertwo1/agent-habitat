@@ -262,7 +262,23 @@
     globalStatusPill.className = `pill ${globalStateKey}`;
     globalStatusPill.textContent = stateLabelsPTBR[globalStateKey] || "Ocioso";
 
-    // Residents list
+  const claudeSourcesList = document.getElementById("claude-sources-list");
+  const claudeSourceDirInput = document.getElementById("claude-source-dir");
+  const claudeSourceLabelInput = document.getElementById("claude-source-label");
+  const btnPickClaudeDir = document.getElementById("btn-pick-claude-dir");
+  const btnAddClaudeSource = document.getElementById("btn-add-claude-source");
+  const claudeSourcePreview = document.getElementById("claude-source-preview");
+  const hookConfirmPreview = document.getElementById("hook-confirm-preview");
+
+  const DELIVERY_LABELS_PTBR = {
+    receiving: "Recebendo",
+    "no-events": "Sem eventos",
+    outdated: "Desatualizado",
+    detected: "Detectado",
+    "invalid-json": "JSON inválido"
+  };
+
+  // Residents list
     if (residentsGrid) {
       residentsGrid.innerHTML = "";
       residents.forEach(r => {
@@ -270,6 +286,21 @@
         card.className = "resident-card";
         const stKey = r.state || "idle";
         const stLabel = stateLabelsPTBR[stKey] || stKey;
+        const sessions = Array.isArray(r.sessions) ? r.sessions : [];
+        const totalCount = Number.isFinite(r.totalSessionCount) ? r.totalSessionCount : sessions.length;
+        const activeCount = Number.isFinite(r.activeSessionCount) ? r.activeSessionCount : 0;
+        const countLabel = totalCount > 0 ? `${activeCount} ativa(s) · ${totalCount} sessão(ões)` : "Nenhuma sessão";
+
+        const sessionsHtml = sessions.length > 0
+          ? `<div class="resident-sessions-list">${sessions.map(s => {
+              const sOrigin = s.sourceLabel || "Padrão";
+              const sState = stateLabelsPTBR[s.state] || s.state;
+              const focusBtn = sessions.length > 1
+                ? `<button class="action-btn" data-focus-provider="${escapeHtml(r.id)}" data-focus-session="${escapeHtml(s.sessionKey)}">Focar</button>`
+                : "";
+              return `<div class="resident-session-row"><span><strong>${escapeHtml(sOrigin)}</strong> · ${escapeHtml(s.project || "Nenhum")} · ${escapeHtml(sState)}</span>${focusBtn}</div>`;
+            }).join("")}</div>`
+          : "";
 
         card.innerHTML = `
           <div class="resident-header">
@@ -279,10 +310,12 @@
           <div class="resident-details">
             <span><strong>Projeto:</strong> ${escapeHtml(r.project || "Nenhum")}</span>
             <span><strong>Superfície:</strong> ${escapeHtml(r.surface || "Padrão")}</span>
+            <span><strong>Sessões:</strong> ${escapeHtml(countLabel)}</span>
           </div>
+          ${sessionsHtml}
           ${metricsHtml(r.id, state)}
           <div class="resident-actions">
-            <button class="action-btn" data-focus-provider="${escapeHtml(r.id)}">Focar janela</button>
+            <button class="action-btn" data-focus-provider="${escapeHtml(r.id)}">${sessions.length > 1 ? "Escolher janela" : "Focar janela"}</button>
           </div>
         `;
         residentsGrid.appendChild(card);
@@ -292,7 +325,49 @@
       residentsGrid.querySelectorAll("button[data-focus-provider]").forEach(btn => {
         btn.addEventListener("click", () => {
           const provId = btn.getAttribute("data-focus-provider");
-          bridge.focusProvider(provId);
+          const sessionKey = btn.getAttribute("data-focus-session");
+          if (sessionKey) {
+            bridge.focusProvider({ provider: provId, sessionKey });
+          } else {
+            bridge.focusProvider(provId);
+          }
+        });
+      });
+    }
+
+    // Claude local sources list (sem caminhos completos nem tokens)
+    if (claudeSourcesList) {
+      claudeSourcesList.innerHTML = "";
+      const diag = state.diagnostics || {};
+      const sources = Array.isArray(diag.claudeSources) ? diag.claudeSources : [];
+      sources.forEach(src => {
+        const item = document.createElement("div");
+        item.className = "diagnostic-item";
+        const statusText = DELIVERY_LABELS_PTBR[src.deliveryStatus] || "Sem eventos";
+        const isHealthy = src.deliveryStatus === "receiving" || src.hookStatus === "installed";
+        const countText = src.totalSessionCount > 0 ? ` (${src.activeSessionCount}/${src.totalSessionCount})` : "";
+        const removeBtn = !src.primary
+          ? `<button type="button" class="action-btn" data-remove-claude-source="${escapeHtml(src.id)}">Remover</button>`
+          : "";
+        item.innerHTML = `
+          <span class="diagnostic-name">${escapeHtml(src.label)}${src.primary ? " (Principal)" : ""}${escapeHtml(countText)}</span>
+          <span class="diagnostic-status ${isHealthy ? "detected" : ""}">${escapeHtml(statusText)}</span>
+          ${removeBtn}
+        `;
+        claudeSourcesList.appendChild(item);
+      });
+      if (diag.unidentifiedClaudeEvents > 0) {
+        const warn = document.createElement("p");
+        warn.className = "metrics-note";
+        warn.textContent = "Eventos recebidos sem origem identificada não sobrescrevem sessões confirmadas.";
+        claudeSourcesList.appendChild(warn);
+      }
+      claudeSourcesList.querySelectorAll("button[data-remove-claude-source]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const sourceId = btn.getAttribute("data-remove-claude-source");
+          if (!bridge.removeClaudeSource) return;
+          const res = await bridge.removeClaudeSource({ sourceId, uninstallHooks: true });
+          if (res && res.state) render(res.state);
         });
       });
     }
@@ -480,8 +555,77 @@ const HISTORY_PROVIDER_NAMES = { claude: "Claude Code", codex: "Codex" };
     });
   }
 
+  if (btnPickClaudeDir && bridge.pickClaudeSourceDir) {
+    btnPickClaudeDir.addEventListener("click", async () => {
+      const picked = await bridge.pickClaudeSourceDir();
+      if (!picked || picked.canceled) return;
+      if (claudeSourceDirInput) claudeSourceDirInput.value = picked.dir || "";
+    });
+  }
+
+  if (btnAddClaudeSource && bridge.addClaudeSource) {
+    btnAddClaudeSource.addEventListener("click", async () => {
+      const dir = claudeSourceDirInput ? claudeSourceDirInput.value.trim() : "";
+      const label = claudeSourceLabelInput ? claudeSourceLabelInput.value.trim() : "";
+      const prevRes = await bridge.addClaudeSource({ dir, label, previewOnly: true });
+      if (!prevRes || !prevRes.ok) {
+        if (claudeSourcePreview) {
+          claudeSourcePreview.hidden = false;
+          claudeSourcePreview.textContent = (prevRes && prevRes.message) || "Não foi possível validar essa pasta.";
+        }
+        return;
+      }
+      const p = prevRes.preview;
+      if (claudeSourcePreview && p) {
+        claudeSourcePreview.hidden = false;
+        const eventsList = Array.isArray(p.eventsToWrite) ? p.eventsToWrite.join(", ") : "";
+        claudeSourcePreview.innerHTML = `
+          <p><strong>Perfil:</strong> ${escapeHtml(p.label)}</p>
+          <p><strong>Arquivo:</strong> <code>${escapeHtml(p.targetFile)}</code></p>
+          <p><strong>Eventos:</strong> ${escapeHtml(eventsList || "Nenhum pendente")}</p>
+          <div class="modal-actions">
+            <button type="button" class="action-btn primary" id="btn-confirm-add-claude">Confirmar e gravar ganchos</button>
+            <button type="button" class="action-btn secondary" id="btn-cancel-add-claude">Cancelar</button>
+          </div>
+        `;
+        const btnConfirm = document.getElementById("btn-confirm-add-claude");
+        const btnCancel = document.getElementById("btn-cancel-add-claude");
+        if (btnCancel) {
+          btnCancel.addEventListener("click", () => {
+            claudeSourcePreview.hidden = true;
+            claudeSourcePreview.innerHTML = "";
+          });
+        }
+        if (btnConfirm) {
+          btnConfirm.addEventListener("click", async () => {
+            const added = await bridge.addClaudeSource({ dir, label, confirmInstall: true });
+            if (added && added.ok) {
+              claudeSourcePreview.hidden = true;
+              claudeSourcePreview.innerHTML = "";
+              if (claudeSourceDirInput) claudeSourceDirInput.value = "";
+              if (claudeSourceLabelInput) claudeSourceLabelInput.value = "";
+              if (added.state) render(added.state);
+            } else {
+              claudeSourcePreview.textContent = (added && added.message) || "Falha ao adicionar perfil.";
+            }
+          });
+        }
+      }
+    });
+  }
+
   if (btnRequestSync) {
-    btnRequestSync.addEventListener("click", () => {
+    btnRequestSync.addEventListener("click", async () => {
+      if (hookConfirmPreview && bridge.previewClaudeSources) {
+        try {
+          const prev = await bridge.previewClaudeSources();
+          if (prev && prev.ok && Array.isArray(prev.preview)) {
+            hookConfirmPreview.innerHTML = prev.preview.map((item) =>
+              `<p><strong>${escapeHtml(item.label)}:</strong> <code>${escapeHtml(item.targetFile)}</code> (${item.invalidJson ? "JSON inválido — será preservado" : `${item.eventsToWrite.length} evento(s) a gravar`})</p>`
+            ).join("");
+          }
+        } catch {}
+      }
       modalOverlay.hidden = false;
       const yesBtn = document.getElementById("modal-confirm-yes") || modalYes;
       if (yesBtn) yesBtn.focus();
