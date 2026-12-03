@@ -227,7 +227,7 @@ function createHabitatProviderAggregator({
         pid: Number.isFinite(rawEvent.pid) ? rawEvent.pid : null,
         ppid: ppidVal,
         cwdName: cwdInput,
-        surface: rawEvent.entrypoint || rawEvent.originator || rawEvent.surface || provider,
+        surface: rawEvent.surface || rawEvent.entrypoint || rawEvent.originator || provider,
         stateBeforePermission: "busy"
       };
       providerSessions.set(sessionKey, session);
@@ -245,8 +245,8 @@ function createHabitatProviderAggregator({
       } else if (rawEvent.cwd && typeof rawEvent.cwd === "string") {
         session.cwdName = path.basename(rawEvent.cwd);
       }
-      if (rawEvent.entrypoint || rawEvent.originator || rawEvent.surface) {
-        session.surface = rawEvent.entrypoint || rawEvent.originator || rawEvent.surface;
+      if (rawEvent.surface || rawEvent.entrypoint || rawEvent.originator) {
+        session.surface = rawEvent.surface || rawEvent.entrypoint || rawEvent.originator;
       }
     }
 

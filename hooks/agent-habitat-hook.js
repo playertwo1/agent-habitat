@@ -243,7 +243,8 @@ async function main() {
     };
   } else if (provider === "codex") {
     const codexOrig = String(originator || process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE || "").trim().toLowerCase();
-    const codexEntry = String(entrypoint || "").trim().toLowerCase();
+    // CLAUDE_CODE_ENTRYPOINT is inherited from a parent Claude/T3 terminal and says nothing about Codex.
+    const codexEntry = String(stdinData.entrypoint || "").trim().toLowerCase();
     const codexSrc = String(stdinData.source || "").trim().toLowerCase();
     const isCodexDesktopSurface = isCodexDesktopOriginator(codexOrig)
       || codexOrig === "orca_desktop"

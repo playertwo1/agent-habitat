@@ -95,6 +95,9 @@ function fireCodexHook(port, eventName, stdinInput, envOverrides = {}) {
         env: {
           ...cleanEnv,
           AGENT_HABITAT_PORT: String(port),
+          // Regressão: um Codex aberto num terminal do Claude/T3 herda esta variável;
+          // ela não pode mudar a superfície do Codex (deve continuar "codex-cli").
+          CLAUDE_CODE_ENTRYPOINT: "t3-code",
           ...envOverrides,
         },
         timeout: 4000,
