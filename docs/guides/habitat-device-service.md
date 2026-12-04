@@ -23,3 +23,7 @@ node scripts\habitat-device-service.js --desativar            # volta ao padrão
 ```
 Variáveis: `AGENT_HABITAT_DEVICE_HOST`, `AGENT_HABITAT_DEVICE_PORT` (23440), `AGENT_HABITAT_PORT` (porta do app).
 Testes: `node --test test/habitat-device-service.test.js`.
+
+## Embutido no app
+
+O app (`habitat-app-main.js`) sobe esse serviço sozinho quando `~/.agent-habitat/device-service.json` tem `enabled: true` e credencial. Escuta em cada IPv4 de rede privada do PC (porta 23440), relê os endereços a cada 30 s e usa o snapshot do runtime em processo. Diagnóstico em `~/.agent-habitat/device-service.log`. O `scripts/habitat-device-service.js` continua valendo para uso avulso.

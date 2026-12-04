@@ -597,6 +597,7 @@ function runHabitatAppMode(electron) {
     return doneSigns.list(currentTheme().manifest, now).map(({ startMs, ...g }) => ({ ...g, frame: doneSignFrame(now - startMs, !!prefs.reducedMotion) }));
   }
 
+  let deviceRuntime = null;
   runtime = createHabitatRuntime({
     repoRoot,
     manifestPath,
@@ -843,6 +844,25 @@ function runHabitatAppMode(electron) {
       } catch (err) {
         console.error("Failed to start HTTP server:", err);
       }
+    }
+
+    // Acesso só leitura da placa ESP32 (desligado por padrão; ver docs/guides/habitat-device-service.md).
+    try {
+      deviceRuntime = require("./habitat-device-runtime").createDeviceRuntime({
+        getSnapshot: async () => runtime.getSnapshot(),
+        log: (m) => {
+          try {
+            require("node:fs").appendFileSync(
+              require("node:path").join(require("node:os").homedir(), ".agent-habitat", "device-service.log"),
+              `${new Date().toISOString()} ${m}
+`
+            );
+          } catch {}
+        },
+      });
+      deviceRuntime.start();
+    } catch (err) {
+      console.warn("Habitat device service init failed:", err && err.message);
     }
 
     fullscreenProbe = createForegroundFullscreenProbe({ isWin: process.platform === "win32" });
@@ -1371,6 +1391,7 @@ function runHabitatAppMode(electron) {
     if (serverCtl && typeof serverCtl.cleanup === "function") {
       try { serverCtl.cleanup(); } catch {}
     }
+    if (deviceRuntime) { try { deviceRuntime.dispose(); } catch {} }
     if (runtime && typeof runtime.dispose === "function") {
       try { runtime.dispose(); } catch {}
     }
