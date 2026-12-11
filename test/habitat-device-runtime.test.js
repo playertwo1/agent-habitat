@@ -15,6 +15,15 @@ test("privateAddresses ignora loopback, interna e IP público", () => {
   assert.deepStrictEqual([...r], ["192.168.1.5"]);
 });
 
+test("privateAddresses inclui o IP do Tailscale (100.64/10) e ignora o resto da faixa 100.x", () => {
+  const r = privateAddresses({
+    lan: [{ family: "IPv4", address: "192.168.1.5", internal: false }],
+    tailscale: [{ family: "IPv4", address: "100.88.1.2", internal: false }],
+    fora: [{ family: "IPv4", address: "100.128.0.1", internal: false }],
+  });
+  assert.deepStrictEqual([...r], ["192.168.1.5", "100.88.1.2"]);
+});
+
 test("desligado por padrão e segue o IP", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hdev-"));
   const file = path.join(dir, "device-service.json");
