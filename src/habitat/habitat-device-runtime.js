@@ -2,7 +2,7 @@
 
 // Liga o serviço da placa (habitat-device-service) dentro do app. Continua DESLIGADO por padrão:
 // só sobe com enabled=true e credencial em ~/.agent-habitat/device-service.json.
-// Escuta em cada IPv4 de rede privada do PC (um servidor por endereço) e reajusta quando o IP muda.
+// Escuta em cada IPv4 de rede privada ou do Tailscale do PC (um servidor por endereço) e reajusta quando o IP muda.
 // A fonte é o snapshot do runtime em processo: nada de HTTP, nada de rota nova no servidor principal.
 
 const os = require("node:os");
@@ -14,7 +14,7 @@ function privateAddresses(interfaces = os.networkInterfaces()) {
   const out = new Set();
   for (const list of Object.values(interfaces)) {
     for (const i of list || []) {
-      if (i.family === "IPv4" && !i.internal && svc.isPrivateIPv4(i.address)) out.add(i.address);
+      if (i.family === "IPv4" && !i.internal && svc.isAllowedDeviceIPv4(i.address)) out.add(i.address);
     }
   }
   return out;

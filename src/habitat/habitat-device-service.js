@@ -3,7 +3,7 @@
 // H1.2 — acesso SÓ LEITURA para a placa ESP32 (contrato habitat.summary v1).
 // Serviço separado do servidor principal (que escuta só 127.0.0.1 e tem rotas que aprovam ações).
 // Uma rota (GET /api/device/summary), credencial Bearer própria (só o hash fica no disco),
-// ligado só em IPv4 de rede privada e DESLIGADO por padrão. Payload fechado: sem projeto,
+// ligado só em IPv4 de rede privada ou do Tailscale (100.64/10) e DESLIGADO por padrão. Payload fechado: sem projeto,
 // sessão, prompt, caminho ou texto. Bit que a fonte não sabe fica AUSENTE (ausente != falso).
 
 const crypto = require("node:crypto");
@@ -56,6 +56,21 @@ function isPrivateIPv4(ip) {
   const o = m.slice(1).map(Number);
   if (o.some((n) => n > 255)) return false;
   return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
+}
+
+// 100.64.0.0/10 (CGNAT, faixa usada pelo Tailscale). Mesmo critério do Command (IsTailscaleOrCgnatIp).
+function isTailscaleIPv4(ip) {
+  if (typeof ip !== "string") return false;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return false;
+  const o = m.slice(1).map(Number);
+  if (o.some((n) => n > 255)) return false;
+  return o[0] === 100 && o[1] >= 64 && o[1] <= 127;
+}
+
+// Endereços aceitos pela placa: rede privada (LAN) ou Tailscale. O Bearer continua obrigatório.
+function isAllowedDeviceIPv4(ip) {
+  return isPrivateIPv4(ip) || isTailscaleIPv4(ip);
 }
 
 function normalizeRemote(addr) {
@@ -161,8 +176,8 @@ function createDeviceRequestHandler({ tokenHash, getSnapshot, now = Date.now }) 
   return async function handle(req, res) {
     const t = now();
     const ip = normalizeRemote(req.socket && req.socket.remoteAddress);
-    // Defesa em profundidade: só pares em rede privada (o bind já restringe a interface).
-    if (!isPrivateIPv4(ip)) return reply(res, 403, { error: "rede-nao-permitida" });
+    // Defesa em profundidade: só pares em rede privada ou Tailscale (o bind já restringe a interface).
+    if (!isAllowedDeviceIPv4(ip)) return reply(res, 403, { error: "rede-nao-permitida" });
     const url = typeof req.url === "string" ? req.url.split("?", 1)[0] : "";
     if (url !== DEVICE_ROUTE) return reply(res, 404, { error: "nao-encontrado" });
     if (req.method !== "GET") return reply(res, 405, { error: "metodo-nao-permitido" }, { Allow: "GET" });
@@ -182,8 +197,8 @@ function createDeviceRequestHandler({ tokenHash, getSnapshot, now = Date.now }) 
 }
 
 async function startDeviceService({ host, port = DEFAULT_PORT, tokenHash, getSnapshot, now }) {
-  if (!isPrivateIPv4(host)) {
-    throw new Error("host precisa ser um IPv4 de rede privada (10.x, 172.16-31.x, 192.168.x); 0.0.0.0 e loopback são recusados");
+  if (!isAllowedDeviceIPv4(host)) {
+    throw new Error("host precisa ser um IPv4 de rede privada (10.x, 172.16-31.x, 192.168.x) ou do Tailscale (100.64-127.x); 0.0.0.0 e loopback são recusados");
   }
   if (!/^[0-9a-f]{64}$/.test(tokenHash || "")) throw new Error("credencial da placa não configurada");
   const handler = createDeviceRequestHandler({ tokenHash, getSnapshot, now });
@@ -212,5 +227,5 @@ async function fetchLocalSnapshot({ ports, timeoutMs = 2000, fetchImpl = fetch }
 module.exports = {
   DEVICE_ROUTE, DEFAULT_PORT, MAX_PAYLOAD_BYTES,
   configPath, loadConfig, saveConfig, hashToken, generateToken, tokenMatches, bearerFrom,
-  isPrivateIPv4, buildSummary, validateSummary, createDeviceRequestHandler, startDeviceService, fetchLocalSnapshot,
+  isPrivateIPv4, isTailscaleIPv4, isAllowedDeviceIPv4, buildSummary, validateSummary, createDeviceRequestHandler, startDeviceService, fetchLocalSnapshot,
 };
