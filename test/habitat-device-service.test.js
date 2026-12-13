@@ -64,6 +64,33 @@ test("ausente não é falso: estado desconhecido e agente sem dado ficam sem bit
   assert.equal("lastDoneAt" in svc.buildSummary(snap({ claude: res("done") }), NOW).agents.claude, false);
 });
 
+test("Tailscale: aceita só 100.64/10 e fd7a:115c:a1e0::/48, sem afrouxar o resto", async () => {
+  for (const ok of ["100.64.0.1", "100.100.5.20", "100.127.255.254"]) {
+    assert.equal(svc.isTailscaleIPv4(ok), true, ok);
+    assert.equal(svc.isAllowedDeviceIPv4(ok), true, ok);
+    assert.equal(svc.isAllowedDeviceIP(ok), true, ok);
+    assert.equal(svc.isPrivateIPv4(ok), false, ok);
+  }
+  for (const no of ["100.63.255.255", "100.128.0.1", "100.0.0.1", "101.64.0.1", "8.8.8.8", "127.0.0.1", "0.0.0.0", "", "100.64.0.256"]) {
+    assert.equal(svc.isTailscaleIPv4(no), false, no);
+    assert.equal(svc.isAllowedDeviceIPv4(no), false, no);
+    assert.equal(svc.isAllowedDeviceIP(no), false, no);
+  }
+  for (const ok6 of ["fd7a:115c:a1e0::1", "FD7A:115C:A1E0:1234::5", "fd7a:115c:a1e0:0:0:0:0:1", "fd7a:115c:a1e0::1%tailscale0"]) {
+    assert.equal(svc.isTailscaleIPv6(ok6), true, ok6);
+    assert.equal(svc.isAllowedDeviceIP(ok6), true, ok6);
+  }
+  for (const no6 of ["fd7a:115c:a1e1::1", "fd7a:115c:a1e00::1", "fe80::1", "::1", "2001:4860:4860::8888", "::ffff:100.64.0.1", ""]) {
+    assert.equal(svc.isTailscaleIPv6(no6), false, no6);
+  }
+  for (const lan of ["10.0.0.5", "172.16.0.1", "192.168.1.20"]) {
+    assert.equal(svc.isAllowedDeviceIPv4(lan), true, lan);
+    assert.equal(svc.isAllowedDeviceIP(lan), true, lan);
+  }
+  await assert.rejects(() => svc.startDeviceService({ host: "100.128.0.1", tokenHash: svc.hashToken("x"), getSnapshot: () => null }), /Tailscale/);
+  await assert.rejects(() => svc.startDeviceService({ host: "fd7a:115c:a1e1::1", tokenHash: svc.hashToken("x"), getSnapshot: () => null }), /Tailscale/);
+});
+
 test("rede privada: só 10/8, 172.16/12 e 192.168/16", async () => {
   for (const ok of ["10.0.0.5", "172.16.0.1", "172.31.255.1", "192.168.1.20"]) assert.equal(svc.isPrivateIPv4(ok), true, ok);
   for (const no of ["0.0.0.0", "127.0.0.1", "8.8.8.8", "172.32.0.1", "169.254.1.1", "192.169.0.1", "::1", "", "10.0.0.256"]) assert.equal(svc.isPrivateIPv4(no), false, no);
@@ -95,6 +122,43 @@ function chamar(handler, { method = "GET", url = svc.DEVICE_ROUTE, auth, ip = "1
     handler(req, rs);
   });
 }
+
+test("par do Tailscale passa pelo filtro, mas ainda exige Bearer; IP público segue barrado", async () => {
+  const token = svc.generateToken();
+  const handler = svc.createDeviceRequestHandler({
+    tokenHash: svc.hashToken(token), now: () => NOW,
+    getSnapshot: () => snap({ claude: res("busy", { activeSessionCount: 1 }) }),
+  });
+
+  // (a) Par autorizado via IP 100.x (e IPv6 Tailscale) acessa o resumo sintético
+  const okTs4 = await chamar(handler, { auth: `Bearer ${token}`, ip: "100.101.2.3" });
+  assert.equal(okTs4.status, 200);
+  const bodyTs4 = JSON.parse(okTs4.body);
+  assert.equal(svc.validateSummary(bodyTs4).ok, true);
+  assert.deepEqual(bodyTs4.agents.claude, { working: true, attention: false });
+
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "::ffff:100.64.0.9" })).status, 200);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "::FFFF:100.64.0.9" })).status, 200);
+
+  const okTs6 = await chamar(handler, { auth: `Bearer ${token}`, ip: "fd7a:115c:a1e0::1" });
+  assert.equal(okTs6.status, 200);
+  assert.equal(svc.validateSummary(JSON.parse(okTs6.body)).ok, true);
+
+  // (b) Outro IP 100.x (ou IPv6 Tailscale) sem autorização válida é rejeitado (401)
+  assert.equal((await chamar(handler, { ip: "100.101.2.3" })).status, 401);
+  assert.equal((await chamar(handler, { ip: "100.102.3.4" })).status, 401);
+  assert.equal((await chamar(handler, { auth: "Bearer errado", ip: "100.102.3.4" })).status, 401);
+  assert.equal((await chamar(handler, { ip: "fd7a:115c:a1e0::2" })).status, 401);
+
+  // (d) IPs fora das faixas (CGNAT fora de 100.64/10, público, loopback, IPv6 externo) são rejeitados (403)
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "100.128.0.1" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "100.63.255.255" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "8.8.8.8" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "127.0.0.1" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "::1" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "2001:4860:4860::8888" })).status, 403);
+  assert.equal((await chamar(handler, { auth: `Bearer ${token}`, ip: "fd7a:115c:a1e1::1" })).status, 403);
+});
 
 test("rota: só GET /api/device/summary com Bearer; resto recusado", async () => {
   const token = svc.generateToken();

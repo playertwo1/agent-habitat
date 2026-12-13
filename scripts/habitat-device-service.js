@@ -13,10 +13,13 @@ const svc = require("../src/habitat/habitat-device-service");
 const { HABITAT_SERVER_PORTS } = require("../src/habitat-identity");
 
 function detectHost() {
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const i of list || []) if (i.family === "IPv4" && !i.internal && svc.isPrivateIPv4(i.address)) return i.address;
-  }
-  return null;
+  const lists = Object.values(os.networkInterfaces()).flat().filter((i) => i && !i.internal);
+  const lan = lists.find((i) => i.family === "IPv4" && svc.isPrivateIPv4(i.address));
+  if (lan) return lan.address;
+  const ts4 = lists.find((i) => i.family === "IPv4" && svc.isTailscaleIPv4(i.address));
+  if (ts4) return ts4.address;
+  const ts6 = lists.find((i) => i.family === "IPv6" && svc.isTailscaleIPv6(i.address));
+  return ts6 ? ts6.address.split("%", 1)[0] : null;
 }
 
 async function main() {
@@ -46,7 +49,8 @@ async function main() {
   const server = await svc.startDeviceService({
     host, port, tokenHash: cfg.tokenHash, getSnapshot: () => svc.fetchLocalSnapshot({ ports: appPorts }),
   });
-  console.log(`Habitat Device Service ouvindo em http://${host}:${server.address().port}${svc.DEVICE_ROUTE} (só GET, Bearer)`);
+  const hostLabel = host.includes(":") ? `[${host}]` : host;
+  console.log(`Habitat Device Service ouvindo em http://${hostLabel}:${server.address().port}${svc.DEVICE_ROUTE} (só GET, Bearer)`);
 }
 
 main().catch((e) => { console.error(e.message); process.exit(1); });
