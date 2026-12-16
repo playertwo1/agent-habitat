@@ -14,7 +14,7 @@ const T0 = 1_800_000_000_000;
 
 function harness() {
   const els = [];
-  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({ clearRect() {}, drawImage() {} }), setAttribute() {}, addEventListener() {} });
+  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, append(...cs) { this.children.push(...cs); }, cloneNode() { return mk(); }, animate() { return { cancel() {} }; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({ clearRect() {}, drawImage() {} }), setAttribute() {}, addEventListener() {} });
   global.document = { createElement: (tag) => { const e = mk(); e.tag = tag; els.push(e); return e; } };
   global.Image = function () { return { complete: false, naturalWidth: 0 }; };
   const src = fs.readFileSync(path.join(ROOT, "src", "habitat", "habitat-renderer.js"), "utf8");

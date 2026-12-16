@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile, spawn, spawnSync } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 
 const initServer = require("../src/server");
 const { resolveCodexSourceIdentity, computeCodexSourceId } = require("../hooks/codex-source-id");
@@ -39,9 +39,12 @@ const { launchCodexResume } = require("../src/habitat/habitat-codex-launch");
 
 const HOOK_SCRIPT = path.resolve(__dirname, "../hooks/agent-habitat-hook.js");
 
+// Dublê do Codex CLI: nunca executa o binário `codex` real (não gasta cota nem depende de login/rede).
+const FAKE_CODEX_CLI = path.resolve(__dirname, "fixtures", "fake-codex-cli.js");
+
 function runCodexExecAsync(args, { env, timeoutMs = 15000, stopWhen = null } = {}) {
   return new Promise((resolve) => {
-    const child = spawn("codex", args, {
+    const child = spawn(process.execPath, [FAKE_CODEX_CLI, ...args], {
       env,
       stdio: ["ignore", "ignore", "ignore"],
       windowsHide: true,
@@ -280,7 +283,7 @@ test("3. Superfície codex-cli: entrega por origem real (hook -> HTTP server -> 
   assert.equal(snap.aggregator.residents.codex.state, "offline");
 });
 
-test("4. Validação das superfícies Codex: codex-cli real dispara hook em CODEX_HOME fictício; App/Desktop e IDE ficam desabilitadas", async (t) => {
+test("4. Validação das superfícies Codex: Codex CLI (dublê) dispara hook só com trusted_hash em CODEX_HOME fictício; App/Desktop e IDE ficam desabilitadas", async (t) => {
   const tmp = makeTmp(t);
   const homeDir = path.join(tmp, "home");
   const codexHome = path.join(tmp, "Codex CLI Perfil Teste");
@@ -330,53 +333,51 @@ test("4. Validação das superfícies Codex: codex-cli real dispara hook em CODE
   assert.equal(diag.codexRollout.supported, false);
   assert.equal(diag.codexRollout.enabled, false);
 
-  // Prova real com o binário codex CLI (se instalado no ambiente), usando CODEX_HOME fictício
-  const probeCodex = spawnSync("codex", ["--version"], { encoding: "utf8", timeout: 3000, windowsHide: true });
-  if (probeCodex.status === 0) {
-    const hooksPath = path.join(codexHome, "hooks.json");
-    const runtimeCfg = path.join(tmp, "runtime.json");
-    fs.writeFileSync(runtimeCfg, JSON.stringify({ port }));
+  // Codex CLI dublê (test/fixtures/fake-codex-cli.js) com a mesma regra de confiança do hook:
+  // o binário real nunca é executado pela suíte.
+  const hooksPath = path.join(codexHome, "hooks.json");
+  const runtimeCfg = path.join(tmp, "runtime.json");
+  fs.writeFileSync(runtimeCfg, JSON.stringify({ port }));
 
-    installHabitatHooks({
-      confirm: true,
-      providers: ["codex"],
-      codexHooksPaths: [{ filePath: hooksPath, createMissing: true }],
-      nodeBin: process.execPath,
-      hookScriptPath: HOOK_SCRIPT,
-    });
+  installHabitatHooks({
+    confirm: true,
+    providers: ["codex"],
+    codexHooksPaths: [{ filePath: hooksPath, createMissing: true }],
+    nodeBin: process.execPath,
+    hookScriptPath: HOOK_SCRIPT,
+  });
 
-    const parsedHooks = JSON.parse(fs.readFileSync(hooksPath, "utf8"));
-    const ssGroup = parsedHooks.hooks.SessionStart[0];
-    const ssHook = ssGroup.hooks[0];
-    const hash = computeCodexHookTrustedHash("SessionStart", ssGroup, ssHook, process.platform);
-    const trustId = `${hooksPath}:session_start:0:0`;
-    const codexEnv = { ...process.env, CODEX_HOME: codexHome, AGENT_HABITAT_PORT: String(port), AGENT_HABITAT_RUNTIME_CONFIG: runtimeCfg };
-    delete codexEnv.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
-    delete codexEnv.AGENT_HABITAT_ORIGINATOR;
+  const parsedHooks = JSON.parse(fs.readFileSync(hooksPath, "utf8"));
+  const ssGroup = parsedHooks.hooks.SessionStart[0];
+  const ssHook = ssGroup.hooks[0];
+  const hash = computeCodexHookTrustedHash("SessionStart", ssGroup, ssHook, process.platform);
+  const trustId = `${hooksPath}:session_start:0:0`;
+  const codexEnv = { ...process.env, CODEX_HOME: codexHome, AGENT_HABITAT_PORT: String(port), AGENT_HABITAT_RUNTIME_CONFIG: runtimeCfg };
+  delete codexEnv.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
+  delete codexEnv.AGENT_HABITAT_ORIGINATOR;
 
-    // 4a) Sem trusted_hash em config.toml, Codex CLI NÃO dispara o hook (regra de confiança)
-    await runCodexExecAsync(["--no-daemon", "exec", "--skip-git-repo-check", "-C", workDir, "ping"], {
-      env: codexEnv,
-      timeoutMs: 6000,
-    });
-    assert.equal(runtime.getSnapshot().aggregator.residents.codex.totalSessionCount, 0, "sem trusted_hash o Codex CLI bloqueia o hook");
+  // 4a) Sem trusted_hash em config.toml, o Codex CLI NÃO dispara o hook (regra de confiança)
+  await runCodexExecAsync(["--no-daemon", "exec", "--skip-git-repo-check", "-C", workDir, "ping"], {
+    env: codexEnv,
+    timeoutMs: 6000,
+  });
+  assert.equal(runtime.getSnapshot().aggregator.residents.codex.totalSessionCount, 0, "sem trusted_hash o Codex CLI bloqueia o hook");
 
-    // 4b) Com [features].hooks=true e [hooks.state] trusted_hash válido, Codex CLI dispara SessionStart para o Habitat
-    fs.writeFileSync(
-      path.join(codexHome, "config.toml"),
-      `[features]\nhooks = true\n\n[hooks.state.${JSON.stringify(trustId)}]\ntrusted_hash = ${JSON.stringify(hash)}\n`
-    );
-    await runCodexExecAsync(["--no-daemon", "exec", "--skip-git-repo-check", "-C", workDir, "ping"], {
-      env: codexEnv,
-      timeoutMs: 15000,
-      stopWhen: () => runtime.getSnapshot().aggregator.residents.codex.totalSessionCount >= 1,
-    });
-    const snapAfterCli = runtime.getSnapshot();
-    const expectedId = resolveCodexSourceIdentity({ homeDir, env: { CODEX_HOME: codexHome } }).sourceId;
-    assert.equal(snapAfterCli.aggregator.residents.codex.totalSessionCount, 1, "Codex CLI real entregou SessionStart via CODEX_HOME fictício");
-    assert.equal(snapAfterCli.aggregator.residents.codex.sessions[0].sourceId, expectedId);
-    assert.equal(snapAfterCli.aggregator.residents.codex.sessions[0].surface, "codex-cli");
-  }
+  // 4b) Com [features].hooks=true e [hooks.state] trusted_hash válido, o Codex CLI dispara SessionStart para o Habitat
+  fs.writeFileSync(
+    path.join(codexHome, "config.toml"),
+    `[features]\nhooks = true\n\n[hooks.state.${JSON.stringify(trustId)}]\ntrusted_hash = ${JSON.stringify(hash)}\n`
+  );
+  await runCodexExecAsync(["--no-daemon", "exec", "--skip-git-repo-check", "-C", workDir, "ping"], {
+    env: codexEnv,
+    timeoutMs: 15000,
+    stopWhen: () => runtime.getSnapshot().aggregator.residents.codex.totalSessionCount >= 1,
+  });
+  const snapAfterCli = runtime.getSnapshot();
+  const expectedId = resolveCodexSourceIdentity({ homeDir, env: { CODEX_HOME: codexHome } }).sourceId;
+  assert.equal(snapAfterCli.aggregator.residents.codex.totalSessionCount, 1, "Codex CLI (dublê) entregou SessionStart via CODEX_HOME fictício");
+  assert.equal(snapAfterCli.aggregator.residents.codex.sessions[0].sourceId, expectedId);
+  assert.equal(snapAfterCli.aggregator.residents.codex.sessions[0].surface, "codex-cli");
 });
 
 test("5. Raiz compartilhada, foco desambiguado, espera/erro/fora-de-ordem e ausência de identidade no Codex", () => {

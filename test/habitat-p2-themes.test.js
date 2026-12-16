@@ -88,14 +88,16 @@ test("T34: o painel tem o seletor de tema e o Stage recria o cenário quando o t
   const html = fs.readFileSync(path.join(ROOT, "src", "habitat", "habitat-panel.html"), "utf8");
   assert.match(html, /id="theme-card"/);
   const client = fs.readFileSync(path.join(ROOT, "src", "habitat", "habitat-stage-client.js"), "utf8");
-  assert.match(client, /rendererThemeId !== manifest\.id/);
+  // A chave do cenário é o tema + preferências dos moradores (habitat-app-main.js); sem ela, usa o id do manifesto.
+  assert.match(client, /payload\.rendererKey \|\| manifest\.id/);
+  assert.match(client, /rendererThemeId !== rendererKey/);
 });
 
 test("T34: o renderizador usa helpers.frames (4 quadros) em vez de 2 fixos", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(COZY, "habitat-manifest.json"), "utf8"));
   manifest.helpers.frames = 4;
   const els = [];
-  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
+  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, append(...cs) { this.children.push(...cs); }, cloneNode() { return mk(); }, animate() { return { cancel() {} }; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
   global.document = { createElement: () => { const e = mk(); els.push(e); return e; } };
   try {
     const src = fs.readFileSync(path.join(ROOT, "src", "habitat", "habitat-renderer.js"), "utf8");
