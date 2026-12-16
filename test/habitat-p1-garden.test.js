@@ -26,7 +26,7 @@ test("T33: automático segue o relógio e forçar dia/noite vence o relógio", (
 
 test("T33: nada ligado por padrão e só objetos conhecidos e ligados chegam ao Stage", () => {
   assert.deepStrictEqual({ ...resolveGardenState({}, at(12)), trees: undefined }, { items: [], night: false, trees: undefined });
-  assert.deepStrictEqual(normalizeGarden({ bench: true, kitten: "sim", lixo: true }), { bench: true, campfire: false, kitten: false, mailbox: false });
+  assert.deepStrictEqual(normalizeGarden({ bench: true, kitten: "sim", lixo: true }), { bench: true, campfire: false, kitten: false, mailbox: false, lantern: false, planter: false });
   assert.deepStrictEqual({ ...resolveGardenState({ garden: { campfire: true, mailbox: true }, lightMode: "night" }, at(12)), trees: undefined }, { items: ["campfire", "mailbox"], night: true, trees: undefined });
 });
 
@@ -62,7 +62,7 @@ test("T33: manifesto com jardim valida, a folha é RGBA 96x24 e um jardim quebra
 
 test("T33: o renderizador mostra só os objetos ligados e filtra só os fundos à noite", () => {
   const els = [];
-  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
+  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, append(...cs) { this.children.push(...cs); }, cloneNode() { return mk(); }, animate() { return { cancel() {} }; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
   global.document = { createElement: () => { const e = mk(); els.push(e); return e; } };
   try {
     const src = fs.readFileSync(path.join(__dirname, "..", "src", "habitat", "habitat-renderer.js"), "utf8");
@@ -73,7 +73,9 @@ test("T33: o renderizador mostra só os objetos ligados e filtra só os fundos �
     const shown = els.filter((e) => e.dataset.garden && e.style.display === "block").map((e) => e.dataset.garden);
     assert.deepStrictEqual(shown, ["kitten"]);
     const filtered = els.filter((e) => e.style.filter);
-    assert.ok(filtered.length >= 4 && filtered.every((e) => e.style.filter === manifest.garden.nightFilter));
+    // O vaso (planter) tem filtro próprio à noite (brightness 0.65, de e1cbfeef); as demais camadas usam o nightFilter.
+    assert.ok(filtered.length >= 4 && filtered.every((e) => e.style.filter === manifest.garden.nightFilter || e.style.filter === "brightness(0.65)"));
+    assert.ok(filtered.some((e) => e.style.filter === manifest.garden.nightFilter));
     r.render({ ...base, garden: { items: [], night: false } });
     assert.strictEqual(els.filter((e) => e.style.filter).length, 0);
     assert.strictEqual(els.filter((e) => e.dataset.garden && e.style.display === "block").length, 0);

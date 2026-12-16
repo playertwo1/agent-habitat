@@ -68,7 +68,7 @@ test("T32: manifesto com helpers é validado e a folha é PNG RGBA 32x48 com alf
 
 test("T32: o renderizador só mostra ajudantes com o morador fora, na linha do provedor", () => {
   const els = [];
-  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
+  const mk = () => ({ style: {}, dataset: {}, children: [], appendChild(c) { this.children.push(c); return c; }, append(...cs) { this.children.push(...cs); }, cloneNode() { return mk(); }, animate() { return { cancel() {} }; }, insertBefore(c) { this.children.push(c); return c; }, getContext: () => ({}), setAttribute() {}, addEventListener() {} });
   global.document = { createElement: () => { const e = mk(); els.push(e); return e; } };
   try {
     const { createHabitatRenderer } = (() => {
