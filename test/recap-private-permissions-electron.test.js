@@ -17,12 +17,14 @@ test("Electron main can load Koffi and harden a Windows recap root", {
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const electron = require("electron");
   const fixture = path.join(__dirname, "fixtures", "recap-private-permissions-electron.js");
+  const env = {
+    ...process.env,
+    CLAWD_RECAP_ELECTRON_ACL_ROOT: root,
+  };
+  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(electron, [fixture, `--user-data-dir=${userData}`], {
     encoding: "utf8",
-    env: {
-      ...process.env,
-      CLAWD_RECAP_ELECTRON_ACL_ROOT: root,
-    },
+    env,
     shell: false,
     timeout: 30000,
     windowsHide: true,

@@ -14,8 +14,10 @@ function matchedByAnyGlob(globs, target) {
 
 describe("package build config", () => {
   describe("local-only test and audit policy", () => {
-    it("removes GitHub Actions workflows and keeps local test/audit npm scripts", () => {
-      assert.strictEqual(fs.existsSync(path.join(ROOT, ".github", "workflows")), false);
+    it("removes CI workflows except stitch-automerge and keeps local test/audit npm scripts", () => {
+      const workflowsDir = path.join(ROOT, ".github", "workflows");
+      const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+      assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
       assert.strictEqual(pkg.scripts.test, "node test/run-tests.js");
     });
   });
@@ -320,8 +322,10 @@ describe("package build config", () => {
       assert.strictEqual(pkg.scripts["build:linux:x64"], "electron-builder --linux AppImage:x64 deb:x64");
     });
 
-    it("keeps local package verification scripts without GitHub Actions workflows", () => {
-      assert.strictEqual(fs.existsSync(path.join(ROOT, ".github", "workflows")), false);
+    it("keeps local package verification scripts without CI workflows other than stitch-automerge", () => {
+      const workflowsDir = path.join(ROOT, ".github", "workflows");
+      const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+      assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
       assert.strictEqual(fs.existsSync(path.join(ROOT, "scripts", "assert-no-retired-telegram-sidecar.js")), true);
       assert.strictEqual(fs.existsSync(path.join(ROOT, "scripts", "audit-packaged-native.js")), true);
       assert.strictEqual(fs.existsSync(path.join(ROOT, "scripts", "run-packaged-koffi-smoke.js")), true);
