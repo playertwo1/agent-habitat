@@ -105,8 +105,10 @@ test("only the recognized macOS build module is changed; version/platform mismat
   assert.equal(fs.readFileSync(pkgPath, "utf8"), pkg);
 });
 
-test("local-only policy removes GitHub Actions workflows while retaining macOS signing helper", () => {
+test("local-only policy removes CI workflows except stitch-automerge while retaining macOS signing helper", () => {
   const root = path.join(__dirname, "..");
-  assert.equal(fs.existsSync(path.join(root, ".github", "workflows")), false);
+  const workflowsDir = path.join(root, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepEqual(workflows, ["stitch-automerge.yml"]);
   assert.equal(fs.existsSync(path.join(root, "scripts", "prepare-macos-signing.js")), true);
 });

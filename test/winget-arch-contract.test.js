@@ -651,8 +651,10 @@ describe("winget contract CLI", () => {
 });
 
 describe("local-only winget contract scripts", () => {
-  it("removes GitHub Actions workflows while retaining local WinGet verification scripts", () => {
-    assert.equal(fs.existsSync(path.join(__dirname, "..", ".github", "workflows")), false);
+  it("removes CI workflows except stitch-automerge while retaining local WinGet verification scripts", () => {
+    const workflowsDir = path.join(__dirname, "..", ".github", "workflows");
+    const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+    assert.deepEqual(workflows, ["stitch-automerge.yml"]);
     assert.equal(pkg.scripts["verify:winget-arch"], "node scripts/verify-winget-arch-contract.js");
     assert.equal(
       pkg.scripts["verify:winget-manifest"],

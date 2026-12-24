@@ -305,8 +305,10 @@ function addCachedDeb(harness, name = "cached.deb") {
   fs.writeFileSync(path.join(harness.cacheDir, name), "");
 }
 
-test("local-only policy removes GitHub Actions workflows while retaining Wayland install script", () => {
-  assert.equal(fs.existsSync(path.join(ROOT, ".github", "workflows")), false);
+test("local-only policy removes CI workflows except stitch-automerge while retaining Wayland install script", () => {
+  const workflowsDir = path.join(ROOT, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepEqual(workflows, ["stitch-automerge.yml"]);
   assert.equal(fs.existsSync(INSTALL_SCRIPT), true);
   assert.equal(fs.existsSync(PACKAGES_FILE), true);
 });

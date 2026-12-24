@@ -395,5 +395,7 @@ test("repository enforces supported Node contract and local-only CI policy", () 
   const pkg = require("../package.json");
   assert.equal(pkg.engines.node, ">=22.12.0");
   assert.equal(fs.readFileSync(path.join(rootDir, ".nvmrc"), "utf8").trim(), "24.18.0");
-  assert.equal(fs.existsSync(path.join(rootDir, ".github", "workflows")), false);
+  const workflowsDir = path.join(rootDir, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepEqual(workflows, ["stitch-automerge.yml"]);
 });

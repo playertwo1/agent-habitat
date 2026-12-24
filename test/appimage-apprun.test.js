@@ -120,8 +120,10 @@ test("rejects a fifth unreviewed top-level export without a colon", () => {
   assert.throws(() => validateAppRunContent(changed), /top-level exports changed/);
 });
 
-test("local-only policy removes GitHub Actions workflows while retaining AppImage verifier script", () => {
-  assert.strictEqual(fs.existsSync(path.join(ROOT, ".github", "workflows")), false);
+test("local-only policy removes CI workflows except stitch-automerge while retaining AppImage verifier script", () => {
+  const workflowsDir = path.join(ROOT, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
   assert.strictEqual(fs.existsSync(path.join(ROOT, "scripts", "verify-appimage-apprun.js")), true);
 });
 

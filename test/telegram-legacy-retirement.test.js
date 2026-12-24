@@ -95,9 +95,10 @@ test("package scripts cannot fetch, verify, or stage the retired executable", ()
   assert.equal(scriptText.includes("assert-no-retired-telegram-sidecar"), false);
 });
 
-test("no GitHub Actions workflows exist and package assertion script stays intact", () => {
+test("no CI workflows other than stitch-automerge exist and package assertion script stays intact", () => {
   const workflowsDir = path.join(ROOT, ".github", "workflows");
-  assert.equal(fs.existsSync(workflowsDir), false, ".github/workflows must stay absent (local CLI policy)");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepEqual(workflows, ["stitch-automerge.yml"], "only stitch-automerge.yml may exist in .github/workflows (local CLI policy)");
   assert.equal(
     fs.existsSync(path.join(ROOT, "scripts", "assert-no-retired-telegram-sidecar.js")),
     true,

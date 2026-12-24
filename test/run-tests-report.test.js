@@ -78,8 +78,10 @@ function unwrapExpression(value) {
     .trim();
 }
 
-test("local-only policy removes GitHub Actions workflows while retaining local TAP report support", () => {
-  assert.strictEqual(fs.existsSync(path.join(ROOT, ".github", "workflows")), false);
+test("local-only policy removes CI workflows except stitch-automerge while retaining local TAP report support", () => {
+  const workflowsDir = path.join(ROOT, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
   assert.ok(resolveReporterArgs({ [REPORT_VAR]: "reports/local.tap" }).includes("--test-reporter=tap"));
 });
 

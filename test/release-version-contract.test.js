@@ -28,7 +28,9 @@ test("the current checkout declares a valid semver package version and tracks lo
   const root = path.join(__dirname, "..");
   const pkg = require(path.join(root, "package.json"));
   assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
-  assert.strictEqual(fs.existsSync(path.join(root, ".github", "workflows")), false);
+  const workflowsDir = path.join(root, ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
 });
 
 test("package, lock root, release note, and tag must agree exactly", (t) => {
@@ -50,8 +52,10 @@ test("branch workflow refs are ignored while tag refs are enforced", () => {
   assert.strictEqual(resolveTagName({ GITHUB_REF: "refs/tags/v2.0.0" }), "v2.0.0");
 });
 
-test("local-only policy removes GitHub Actions workflows while retaining release version verifier", () => {
-  assert.strictEqual(fs.existsSync(path.join(__dirname, "..", ".github", "workflows")), false);
+test("local-only policy removes CI workflows except stitch-automerge while retaining release version verifier", () => {
+  const workflowsDir = path.join(__dirname, "..", ".github", "workflows");
+  const workflows = fs.existsSync(workflowsDir) ? fs.readdirSync(workflowsDir).sort() : [];
+  assert.deepStrictEqual(workflows, ["stitch-automerge.yml"]);
   assert.strictEqual(
     fs.existsSync(path.join(__dirname, "..", "scripts", "verify-release-version.js")),
     true,
